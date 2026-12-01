@@ -27,12 +27,25 @@ interface GameTableProps {
   onToggleFaceUp?: () => void;
 }
 
+// The gap above the stage, in screen pixels: the same as the Show cards
+// button's top (DebugPanel.css), so the table's top lines up with it.
+const STAGE_TOP = 14;
+
 // Pick the stage for the space available — the tall one when the area is
 // taller than wide — and scale it to fit, preserving its aspect ratio. The
 // area is measured (not taken from window.innerHeight or 100vh, which iOS
 // home-screen apps get wrong): it's the viewport inside the safe-area padding
 // that keeps the table clear of a phone's notch and home bar.
-function useStage(area: RefObject<HTMLDivElement | null>): { layout: Layout; scale: number } {
+//
+// The stage hangs from the top of the area. When a portrait stage is limited
+// by the width, it is stretched down to the bottom of the area so the action
+// buttons (anchored to its bottom) stay at the bottom of the screen; the
+// spare room opens up between your seat and the buttons.
+function useStage(area: RefObject<HTMLDivElement | null>): {
+  layout: Layout;
+  scale: number;
+  height: number;
+} {
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
   useLayoutEffect(() => {
     const el = area.current;
@@ -44,8 +57,12 @@ function useStage(area: RefObject<HTMLDivElement | null>): { layout: Layout; sca
     return () => observer.disconnect();
   }, [area]);
   const layout = size.h > size.w ? PORTRAIT : LANDSCAPE;
-  const scale = Math.min(size.w / layout.width, size.h / layout.height);
-  return { layout, scale: scale > 0 ? scale : 1 };
+  const room = size.h - STAGE_TOP;
+  const fit = Math.min(size.w / layout.width, room / layout.height);
+  const scale = fit > 0 ? fit : 1;
+  const height =
+    layout.kind === "portrait" ? Math.max(layout.height, room / scale) : layout.height;
+  return { layout, scale, height };
 }
 
 export default function GameTable({
@@ -59,7 +76,7 @@ export default function GameTable({
   onToggleFaceUp,
 }: GameTableProps) {
   const area = useRef<HTMLDivElement>(null);
-  const { layout, scale } = useStage(area);
+  const { layout, scale, height } = useStage(area);
   const winnerSeats = new Set(gameState.winners.map((w) => w.seat));
 
   const currentBetsTotal = gameState.players.reduce(
@@ -79,8 +96,9 @@ export default function GameTable({
             className={`stage stage--${layout.kind}`}
             style={{
               width: layout.width,
-              height: layout.height,
-              transform: `translate(-50%, -50%) scale(${scale})`,
+              height,
+              top: STAGE_TOP,
+              transform: `translateX(-50%) scale(${scale})`,
             }}
           >
             <PokerTable>

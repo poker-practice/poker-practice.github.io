@@ -18,12 +18,12 @@
   height: 100%;
 }
 
-/* Fixed design-size canvas, centered on the area; GameTable scales it. */
+/* Fixed design-size canvas, centered across the area and hung from its top
+   (GameTable sets the top offset, height and scale). */
 .stage {
   position: absolute;
   left: 50%;
-  top: 50%;
-  transform-origin: center center;
+  transform-origin: top center;
 }
 
 .action-dock {

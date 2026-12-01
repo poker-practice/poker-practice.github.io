@@ -1,4 +1,5 @@
-/* Pinned to the top-left of the safe area, outside the scaled stage. */
+/* Pinned to the top-left of the safe area, outside the scaled stage. Its top
+   matches STAGE_TOP in GameTable.tsx, so it lines up with the table's top. */
 .debug-toggle {
   position: absolute;
   left: 14px;
