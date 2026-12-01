@@ -103,14 +103,17 @@ export const PORTRAIT: Layout = {
     { x: 662, y: 368 },
     { x: 662, y: 700 },
   ],
-  // Seats 2 and 4 bet above the pot label, clear of the side-pots line.
+  // Your bet sits just above your cards, clear of the pot's chips under the
+  // board. Seats 1 and 5 bet far enough in that even a $1,200 stack (105px
+  // wide) clears their plates. Seats 2 and 4 bet above the pot label, clear of
+  // the side-pots line.
   bet: [
-    { x: 380, y: 680 },
-    { x: 228, y: 658 },
+    { x: 380, y: 740 },
+    { x: 250, y: 658 },
     { x: 240, y: 318 },
     { x: 380, y: 248 },
     { x: 520, y: 318 },
-    { x: 532, y: 658 },
+    { x: 510, y: 658 },
   ],
   dealer: [
     { x: 245, y: 883 },
