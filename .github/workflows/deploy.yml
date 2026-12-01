@@ -1,6 +1,13 @@
 # Build the app and publish it to https://poker-practice.github.io/ on every
-# push to main (or by hand from the Actions tab). Modelled on Vite's GitHub
-# Pages example; actions are pinned to the commit of each release tag.
+# push to main (or by hand from the Actions tab). Actions are pinned to the
+# commit of each release tag.
+#
+# Build and deploy are separate jobs on purpose: when deploy-pages runs right
+# after upload-pages-artifact in the same job, GitHub's artifact listing can
+# lag the upload and the deploy finds no artifact
+# (https://github.com/actions/deploy-pages/issues/451). The second job's
+# start-up covers that lag, and the deploy is retried once after a pause in
+# case the lag runs longer.
 name: Deploy to GitHub Pages
 
 on:
@@ -20,10 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -39,5 +43,19 @@ jobs:
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: ./dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.retry.outputs.page_url || steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        continue-on-error: true
+      - if: steps.deployment.outcome == 'failure'
+        run: sleep 20
+      - id: retry
+        if: steps.deployment.outcome == 'failure'
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
