@@ -210,3 +210,13 @@
   inset: 12px;
   font-size: 26px;
 }
+
+/* Deal / New Game: taller than the action buttons and pulled in from the
+   sides, centered under your seat. */
+.stage--portrait .btn-deal {
+  flex: none;
+  align-self: center;
+  width: 560px;
+  height: 128px;
+  font-size: 40px;
+}
