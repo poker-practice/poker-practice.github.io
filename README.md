@@ -26,6 +26,9 @@ bot can replace it without touching the UI.
 - **Portrait table**: whenever the window is taller than it is wide (a phone or
   tablet held upright), the game uses a tall table laid out for it, with the
   action buttons along the bottom. Wider windows get the classic wide table.
+- **Fills the screen**: the table sits at the top of the window and stretches
+  (up to 1.3×) into any spare room — longer on a tall phone, wider on a wide
+  monitor — with the seats spreading out rather than getting bigger.
 - **Your folded cards** stay on the table, dimmed, on touch screens (on a
   desktop they reappear while you hover your seat).
 - **Install it**: in Safari, Share → *Add to Home Screen* (Android Chrome:
@@ -101,9 +104,11 @@ src/
     adapt.ts            maps engine state <-> the UI's GameState / BetAction
   components/
     layout.ts           the two stages (landscape, portrait): size and every
-                        seat/bet/dealer/pot/board position
+                        seat/bet/dealer/pot/board position; stretch() fits
+                        one to spare room
     LayoutContext.tsx   the stage in use, for the positioned components
-    GameTable           picks the stage, scales it into the safe area
+    GameTable           picks the stage, scales and stretches it into the
+                        safe area
     PokerTable          rail + felt
     PlayerSeat          plate, hole cards, action label
     ActionPanel         chip bet sizing + action buttons

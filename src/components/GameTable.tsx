@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
 import type { GameState, BetAction } from "../types";
 import PlayerSeat from "./PlayerSeat";
@@ -10,7 +10,7 @@ import DealerButton from "./DealerButton";
 import ActionPanel from "./ActionPanel";
 import HandResult from "./HandResult";
 import DebugPanel from "./DebugPanel";
-import { LANDSCAPE, PORTRAIT } from "./layout";
+import { LANDSCAPE, MAX_STRETCH, PORTRAIT, stretch, stretchSpan } from "./layout";
 import type { Layout } from "./layout";
 import { LayoutContext } from "./LayoutContext";
 import "./GameTable.css";
@@ -37,10 +37,12 @@ const STAGE_TOP = 14;
 // home-screen apps get wrong): it's the viewport inside the safe-area padding
 // that keeps the table clear of a phone's notch and home bar.
 //
-// The stage hangs from the top of the area. When a portrait stage is limited
-// by the width, it is stretched down to the bottom of the area so the action
-// buttons (anchored to its bottom) stay at the bottom of the screen; the
-// spare room opens up between your seat and the buttons.
+// The stage hangs from the top of the area. Whatever room is left over once
+// it's scaled to fit goes to the table: a window that's wider than the stage
+// widens the table, a taller one lengthens it (up to MAX_STRETCH). If there's
+// still room below a portrait stage, it's stretched to the bottom of the area
+// anyway, so the action buttons (anchored to its bottom) stay at the bottom of
+// the screen.
 function useStage(area: RefObject<HTMLDivElement | null>): {
   layout: Layout;
   scale: number;
@@ -56,10 +58,18 @@ function useStage(area: RefObject<HTMLDivElement | null>): {
     observer.observe(el);
     return () => observer.disconnect();
   }, [area]);
-  const layout = size.h > size.w ? PORTRAIT : LANDSCAPE;
+  const base = size.h > size.w ? PORTRAIT : LANDSCAPE;
   const room = size.h - STAGE_TOP;
-  const fit = Math.min(size.w / layout.width, room / layout.height);
+  const fit = Math.min(size.w / base.width, room / base.height);
   const scale = fit > 0 ? fit : 1;
+  // Spare room in design pixels; one of the two is ~0.
+  const spareW = Math.max(0, size.w / scale - base.width);
+  const spareH = Math.max(0, room / scale - base.height);
+  // Rounded so tiny resizes don't re-render the table.
+  const span = stretchSpan(base);
+  const fx = Math.min(MAX_STRETCH, 1 + Math.round(spareW) / span.w);
+  const fy = Math.min(MAX_STRETCH, 1 + Math.round(spareH) / span.h);
+  const layout = useMemo(() => stretch(base, fx, fy), [base, fx, fy]);
   const height =
     layout.kind === "portrait" ? Math.max(layout.height, room / scale) : layout.height;
   return { layout, scale, height };
