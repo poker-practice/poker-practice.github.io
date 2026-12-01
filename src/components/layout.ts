@@ -48,10 +48,6 @@ export interface Layout {
   board: Point;
   collectedPot: Point;
   result: Point;
-  // Where the table ends: the part of the stage above this line is what
-  // stretch() spreads out to fill a taller window (below it in portrait is
-  // the action dock, which stays the same size).
-  tableBottom: number;
 }
 
 export const LANDSCAPE: Layout = {
@@ -89,8 +85,6 @@ export const LANDSCAPE: Layout = {
   board: { x: 420, y: 390 },
   collectedPot: { x: 670, y: 508 },
   result: { x: 670, y: 568 },
-  // The dock sits beside your seat, so the whole stage stretches.
-  tableBottom: 896,
 };
 
 // Sized for a phone held upright: at the width of an iPhone 11 (414px) it
@@ -138,64 +132,7 @@ export const PORTRAIT: Layout = {
   // table). When the hand is over the pot label and bets there are gone;
   // below the board the result would cover the side seats.
   result: { x: 380, y: 428 },
-  // The bottom of your name plate; the action dock is below.
-  tableBottom: 952,
 };
-
-// The most a layout is stretched in either direction. Past this the oval
-// gets lanky, so any remaining space is left empty.
-export const MAX_STRETCH = 1.3;
-
-// Where stretching pivots: the top seat's anchor and the leftmost seat's.
-// Everything between those and the far side spreads out; the top seat's
-// cards and the side seats' plates keep their distance from the stage edges,
-// so the table still starts right at the top.
-function pivot(base: Layout): Point {
-  return { x: Math.min(...base.seat.map((s) => s.x)), y: base.seat[3].y };
-}
-
-// How far the stretchable span of `base` reaches, in design pixels: room
-// added to the stage is shared out over these lengths.
-export function stretchSpan(base: Layout): { w: number; h: number } {
-  const o = pivot(base);
-  return { w: base.width - 2 * o.x, h: base.tableBottom - o.y };
-}
-
-// A copy of `base` stretched to fill spare room: `fx` widens the table about
-// its center line, `fy` lengthens it downward. Seats, bets and labels spread
-// apart but keep their size, so nothing that was clear of something else can
-// come to overlap it. The board keeps its size and stays centered.
-export function stretch(base: Layout, fx: number, fy: number): Layout {
-  if (fx === 1 && fy === 1) return base;
-  const o = pivot(base);
-  const span = stretchSpan(base);
-  const x = (v: number) => o.x + (v - o.x) * fx;
-  const y = (v: number) => o.y + (v - o.y) * fy;
-  const p = (pt: Point): Point => ({ x: x(pt.x), y: y(pt.y) });
-  const width = base.width + span.w * (fx - 1);
-  const { rail } = base;
-  return {
-    ...base,
-    width,
-    height: base.height + span.h * (fy - 1),
-    rail: {
-      left: x(rail.left),
-      top: y(rail.top),
-      width: rail.width * fx,
-      height: rail.height * fy,
-    },
-    seat: base.seat.map(p),
-    bet: base.bet.map(p),
-    dealer: base.dealer.map(p),
-    potLabel: p(base.potLabel),
-    sidePots: p(base.sidePots),
-    // Its x is the first card's left edge, the same distance left of center.
-    board: { x: base.board.x + (width - base.width) / 2, y: y(base.board.y) },
-    collectedPot: p(base.collectedPot),
-    result: p(base.result),
-    tableBottom: y(base.tableBottom),
-  };
-}
 
 export function at(p: Point): React.CSSProperties {
   return { left: p.x, top: p.y };
