@@ -195,6 +195,10 @@
 .stage--portrait .chip-row-sign {
   width: 40px;
   font-size: 44px;
+  /* Hang the sign off the left of the row (minus its width and the row gap)
+     so only the chips are centered: the middle of the row, between the 5 and
+     the 25, sits right under your cards. */
+  margin-left: -62px;
 }
 
 .stage--portrait .bet-chip {

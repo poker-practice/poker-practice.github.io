@@ -56,15 +56,6 @@
   top: -128px;
 }
 
-.seat.is-human .seat-cards {
-  top: -160px;
-  gap: 0;
-}
-
-.seat.is-human .seat-cards .card + .card {
-  margin-left: -6px;
-}
-
 /* Your folded hole cards stay hidden until you hover the seat (or the spot
    where the cards were), then reappear dimmed under the FOLD tab. */
 .seat-cards.folded-peek {
@@ -135,10 +126,6 @@
   box-shadow: 0 -2px 6px rgba(0, 0, 0, 0.35);
 }
 
-.seat.is-human .seat-label {
-  left: -84px;
-}
-
 .label-passive {
   background: linear-gradient(180deg, #19a777, #0f805a);
 }
@@ -185,10 +172,6 @@
 
 .stage--portrait .seat-cards {
   top: -124px;
-}
-
-.stage--portrait .seat.is-human .seat-cards {
-  top: -190px;
 }
 
 .stage--portrait .seat-label {
