@@ -1,0 +1,40 @@
+/* The whole window, background edge to edge (under a phone's notch and home
+   bar too, with viewport-fit=cover). The padding keeps the table itself
+   inside the safe area; --bottom-extra is spare room to lift the table if a
+   browser toolbar ever covers its bottom edge. */
+.viewport {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    calc(env(safe-area-inset-bottom) + var(--bottom-extra, 0px)) env(safe-area-inset-left);
+  background: radial-gradient(ellipse at 50% 15%, #1c2a44 0%, #0e1627 50%, #060a12 100%);
+}
+
+/* The measured area the stage is fitted into. */
+.viewport-area {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* Fixed design-size canvas, centered on the area; GameTable scales it. */
+.stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: center center;
+}
+
+.action-dock {
+  position: absolute;
+  right: 24px;
+  bottom: 22px;
+}
+
+/* Portrait: the dock spans the bottom of the stage, under your seat. */
+.stage--portrait .action-dock {
+  left: 24px;
+  right: 24px;
+  bottom: 24px;
+}

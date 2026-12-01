@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <!-- App icon: a white spade on the table's green felt. Square and opaque
+       (iOS rounds the corners itself). The spade stays inside the central
+       80% circle, so the same image works as an Android "maskable" icon. -->
+  <defs>
+    <radialGradient id="felt" cx="50%" cy="42%" r="70%">
+      <stop offset="0%" stop-color="#1d9c6e"/>
+      <stop offset="45%" stop-color="#168559"/>
+      <stop offset="80%" stop-color="#0e6644"/>
+      <stop offset="100%" stop-color="#0a5137"/>
+    </radialGradient>
+  </defs>
+  <rect width="100" height="100" fill="url(#felt)"/>
+  <circle cx="50" cy="50" r="41" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1.2"/>
+  <path id="spade" transform="translate(50 51) scale(0.667) translate(-50 -50)" fill="#ffffff"
+    d="M50 8 C50 8 14 38 14 60 C14 74 26 82 37 80 C42 79 46 76 48 73 C47 82 44 88 38 92 L62 92 C56 88 53 82 52 73 C54 76 58 79 63 80 C74 82 86 74 86 60 C86 38 50 8 50 8 Z"/>
+</svg>

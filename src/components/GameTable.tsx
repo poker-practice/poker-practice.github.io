@@ -1,0 +1,143 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { RefObject } from "react";
+import type { GameState, BetAction } from "../types";
+import PlayerSeat from "./PlayerSeat";
+import PokerTable from "./PokerTable";
+import CommunityCards from "./CommunityCards";
+import PotDisplay from "./PotDisplay";
+import ChipStack from "./ChipStack";
+import DealerButton from "./DealerButton";
+import ActionPanel from "./ActionPanel";
+import HandResult from "./HandResult";
+import DebugPanel from "./DebugPanel";
+import { LANDSCAPE, PORTRAIT } from "./layout";
+import type { Layout } from "./layout";
+import { LayoutContext } from "./LayoutContext";
+import "./GameTable.css";
+
+interface GameTableProps {
+  gameState: GameState;
+  onDeal: () => void;
+  onAction: (action: BetAction) => void;
+  gameOver: boolean;
+  onNewGame: () => void;
+  isProcessingBots?: boolean;
+  // Show the bots' cards face up, and the toggle for it.
+  faceUp?: boolean;
+  onToggleFaceUp?: () => void;
+}
+
+// Pick the stage for the space available — the tall one when the area is
+// taller than wide — and scale it to fit, preserving its aspect ratio. The
+// area is measured (not taken from window.innerHeight or 100vh, which iOS
+// home-screen apps get wrong): it's the viewport inside the safe-area padding
+// that keeps the table clear of a phone's notch and home bar.
+function useStage(area: RefObject<HTMLDivElement | null>): { layout: Layout; scale: number } {
+  const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight });
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [area]);
+  const layout = size.h > size.w ? PORTRAIT : LANDSCAPE;
+  const scale = Math.min(size.w / layout.width, size.h / layout.height);
+  return { layout, scale: scale > 0 ? scale : 1 };
+}
+
+export default function GameTable({
+  gameState,
+  onDeal,
+  onAction,
+  gameOver,
+  onNewGame,
+  isProcessingBots = false,
+  faceUp = false,
+  onToggleFaceUp,
+}: GameTableProps) {
+  const area = useRef<HTMLDivElement>(null);
+  const { layout, scale } = useStage(area);
+  const winnerSeats = new Set(gameState.winners.map((w) => w.seat));
+
+  const currentBetsTotal = gameState.players.reduce(
+    (sum, p) => sum + p.currentBet,
+    0,
+  );
+  const liveTotalPot = gameState.totalPot + currentBetsTotal;
+  const handOver = gameState.phase === "hand_complete";
+
+  return (
+    <LayoutContext.Provider value={layout}>
+      <div className="viewport">
+        <div className="viewport-area" ref={area}>
+          {onToggleFaceUp && <DebugPanel enabled={faceUp} onToggle={onToggleFaceUp} />}
+
+          <div
+            className={`stage stage--${layout.kind}`}
+            style={{
+              width: layout.width,
+              height: layout.height,
+              transform: `translate(-50%, -50%) scale(${scale})`,
+            }}
+          >
+            <PokerTable>
+              <PotDisplay
+                pots={gameState.pots}
+                collected={gameState.totalPot}
+                liveTotal={liveTotalPot}
+              />
+              <CommunityCards cards={gameState.communityCards} />
+
+              {gameState.players.map((p) =>
+                p.currentBet > 0 && !handOver ? (
+                  <ChipStack key={p.seat} amount={p.currentBet} pos={layout.bet[p.seat]} />
+                ) : null,
+              )}
+
+              {gameState.handNumber > 0 && <DealerButton seat={gameState.dealerSeat} />}
+
+              {gameState.players.map((p) => (
+                <PlayerSeat
+                  key={p.seat}
+                  player={p}
+                  isWinner={winnerSeats.has(p.seat)}
+                  phase={gameState.phase}
+                  position={p.seat}
+                  isActing={gameState.actionOnSeat === p.seat}
+                  showdown={gameState.showdown}
+                  faceUp={faceUp}
+                />
+              ))}
+              {handOver && (
+                <HandResult
+                  winners={gameState.winners}
+                  players={gameState.players}
+                  gameOverMessage={gameState.gameOverMessage}
+                />
+              )}
+            </PokerTable>
+
+            <div className="action-dock">
+              <ActionPanel
+                phase={gameState.phase}
+                humanCanAct={gameState.humanCanAct}
+                canCheck={gameState.canCheck}
+                callAmount={gameState.callAmount}
+                minRaiseAmount={gameState.minRaiseAmount}
+                maxRaiseAmount={gameState.maxRaiseAmount}
+                onAction={onAction}
+                onDeal={onDeal}
+                gameOver={gameOver}
+                onNewGame={onNewGame}
+                isProcessingBots={isProcessingBots}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    </LayoutContext.Provider>
+  );
+}

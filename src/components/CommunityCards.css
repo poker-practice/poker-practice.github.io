@@ -1,0 +1,12 @@
+/* Anchored on its first card's left edge (the layout's board point) so the
+   flop doesn't shift when the turn and river arrive. */
+.community-cards {
+  position: absolute;
+  display: flex;
+  gap: 10px;
+  transform: translateY(-50%);
+}
+
+.stage--portrait .community-cards {
+  gap: 8px;
+}

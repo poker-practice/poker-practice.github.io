@@ -1,0 +1,32 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  /* No pull-to-refresh or rubber-band bounce on phones. */
+  overscroll-behavior: none;
+}
+
+body {
+  background: #0b1220;
+  color: white;
+  font-family: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  min-height: 100vh;
+  overflow: hidden;
+  /* It's a game, not a document: no double-tap zoom when tapping chips
+     quickly, no tap flash, no text selection or long-press callouts. */
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+button {
+  touch-action: manipulation;
+}
