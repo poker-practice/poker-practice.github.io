@@ -19,3 +19,10 @@
   border-color: #e3a21a;
   color: #f7c23d;
 }
+
+/* The installed iPhone app blurs and fades a band under the status bar, so
+   there Show cards (and Enable Offline, OfflineButton.css) drop below it,
+   along with the table (STAGE_TOP in GameTable.tsx). */
+.standalone .debug-toggle {
+  top: 54px;
+}

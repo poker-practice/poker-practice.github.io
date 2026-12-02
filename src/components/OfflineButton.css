@@ -15,6 +15,12 @@
   cursor: pointer;
 }
 
+/* Below the installed app's status-bar blur, level with Show cards and the
+   table's top. */
+.standalone .offline-toggle {
+  top: 54px;
+}
+
 .offline-toggle.offline-downloading {
   border-color: #3f8fb0;
   color: #b8f4ff;

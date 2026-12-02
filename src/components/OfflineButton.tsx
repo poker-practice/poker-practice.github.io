@@ -3,14 +3,11 @@ import { offlineStatus, onOffline, startDownload } from "../bot/client";
 import type { OfflineStatus } from "../bot/protocol";
 import { DATA_BYTES } from "../bot/data-version";
 import { registerServiceWorker } from "../serviceWorker";
+import { standalone } from "../standalone";
 import "./OfflineButton.css";
 
 // Only the installed iPhone app (Home Screen) offers offline play: its
-// storage is its own and lasts. `?standalone=1` shows it in a browser tab,
-// for testing.
-const standalone =
-  (navigator as Navigator & { standalone?: boolean }).standalone === true ||
-  new URLSearchParams(location.search).get("standalone") === "1";
+// storage is its own and lasts.
 
 const gb = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`;
 const pct = (s: OfflineStatus) => (s.total ? Math.floor((100 * s.done) / s.total) : 0);

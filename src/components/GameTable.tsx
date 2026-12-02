@@ -16,6 +16,7 @@ import type { Layout } from "./layout";
 import { LayoutContext } from "./LayoutContext";
 import type { Thinking } from "../hooks/advance";
 import "./GameTable.css";
+import { standalone } from "../standalone";
 
 interface GameTableProps {
   gameState: GameState;
@@ -35,8 +36,10 @@ interface GameTableProps {
 }
 
 // The gap above the stage, in screen pixels: the same as the Show cards
-// button's top (DebugPanel.css), so the table's top lines up with it.
-const STAGE_TOP = 14;
+// button's top (DebugPanel.css), so the table's top lines up with it. The
+// installed iPhone app blurs and fades a band under the status bar, so there
+// the buttons and the table both drop below it.
+const STAGE_TOP = standalone ? 54 : 14;
 
 // Pick the stage for the space available — the tall one when the area is
 // taller than wide — and scale it to fit, preserving its aspect ratio. The
