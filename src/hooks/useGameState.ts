@@ -1,39 +1,32 @@
 import { useState, useCallback, useRef } from "react";
 import type { BetAction, GameState } from "../types";
-import {
-  createTable,
-  startHand,
-  applyAction,
-  advanceStreet,
-} from "../engine/game";
+import { createTable, startHand, applyAction } from "../engine/game";
 import type { EngineState } from "../engine/game";
 import { loadTable, saveTable } from "../engine/saved";
-// The bots' engine. Swap this one import to plug in a different engine; any
-// module exporting bestMove(state) -> Action (or a Promise of one) works.
-import { bestMove } from "../engine/random";
+// The bots' engine: the CFR strategy and river solver, in a worker
+// (engine/random.ts is the original random bot, no longer used).
+import * as bots from "../bot/client";
+import { BotError } from "../bot/client";
 import { toGameState, fromBetAction } from "../engine/adapt";
+import { advance, AdvanceError } from "./advance";
+import type { Thinking } from "./advance";
 
-// Run the engine forward until a human decision is required or the hand/match
-// ends. Bots' moves are awaited (so an async engine works too), but there is
-// no artificial pacing: the table updates once, when the run-out is done.
-// Bounded by a generous step cap purely as a runaway-loop backstop.
-async function advance(state: EngineState): Promise<EngineState> {
-  let s = state;
-  for (let step = 0; step < 10000; step++) {
-    if (s.phase === "street-complete") {
-      s = advanceStreet(s);
-      continue;
+export type { Thinking };
+
+// What the banner says when the bots can't move.
+function explain(err: unknown): string {
+  if (err instanceof AdvanceError) err = err.cause;
+  if (err instanceof BotError) {
+    switch (err.kind) {
+      case "offline":
+        return "No internet connection.";
+      case "unreachable":
+        return "Can't reach the bots' server. If you're online, its free daily limit may be used up; it resets at 00:00 UTC.";
+      default:
+        return err.message;
     }
-    if (s.phase === "betting") {
-      const actor = s.players[s.toAct];
-      if (actor && !actor.isHuman) {
-        s = applyAction(s, await bestMove(s));
-        continue;
-      }
-    }
-    break; // human to act, or hand-over / match-over / waiting
   }
-  return s;
+  return err instanceof Error ? err.message : String(err);
 }
 
 export function useGameState(): {
@@ -41,11 +34,16 @@ export function useGameState(): {
   dealHand: () => void;
   performAction: (action: BetAction) => void;
   newGame: () => void;
+  retry: () => void;
   gameOver: boolean;
   isProcessingBots: boolean;
+  thinking: Thinking | null;
+  engineError: string | null;
 } {
   const [engine, setEngine] = useState<EngineState>(loadTable);
   const [busy, setBusy] = useState(false);
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [thinking, setThinking] = useState<Thinking | null>(null);
   const engineRef = useRef(engine);
   // Bumped by every new run (and New Game): a bot run that finishes after
   // it has been superseded is discarded.
@@ -57,15 +55,28 @@ export function useGameState(): {
     saveTable(s);
   }, []);
 
-  // Show `start`, then let the bots play until the human is up again.
+  // Show `start`, then let the bots play until the human is up again,
+  // showing each move as it comes in.
   const run = useCallback(
     async (start: EngineState) => {
       const my = ++generation.current;
+      const current = () => generation.current === my;
       set(start);
       setBusy(true);
-      const end = await advance(start);
-      if (generation.current !== my) return;
-      set(end);
+      setEngineError(null);
+      try {
+        await advance(start, bots, {
+          onState: (s) => current() && set(s),
+          onThink: (t) => current() && setThinking(t),
+          cancelled: () => !current(),
+        });
+      } catch (err) {
+        if (!current()) return;
+        if (err instanceof AdvanceError) set(err.state);
+        setEngineError(explain(err));
+      }
+      if (!current()) return;
+      setThinking(null);
       setBusy(false);
     },
     [set],
@@ -73,23 +84,34 @@ export function useGameState(): {
 
   const dealHand = useCallback(() => {
     const s = engineRef.current;
-    if (busy || (s.phase !== "waiting" && s.phase !== "hand-over")) return;
-    void run(startHand(s));
-  }, [busy, run]);
+    if (busy || engineError || (s.phase !== "waiting" && s.phase !== "hand-over")) return;
+    const next = startHand(s);
+    bots.warm(next);
+    void run(next);
+  }, [busy, engineError, run]);
 
   const performAction = useCallback(
     (action: BetAction) => {
       const s = engineRef.current;
-      if (busy || s.phase !== "betting" || !s.players[s.toAct]?.isHuman) return;
+      if (busy || engineError || s.phase !== "betting" || !s.players[s.toAct]?.isHuman) return;
       void run(applyAction(s, fromBetAction(action, s)));
     },
-    [busy, run],
+    [busy, engineError, run],
   );
+
+  // Ask the bots again from where they were stuck.
+  const retry = useCallback(() => {
+    if (busy) return;
+    void run(engineRef.current);
+  }, [busy, run]);
 
   const newGame = useCallback(() => {
     generation.current++;
+    bots.newMatch();
     set(createTable());
     setBusy(false);
+    setThinking(null);
+    setEngineError(null);
   }, [set]);
 
   return {
@@ -97,7 +119,10 @@ export function useGameState(): {
     dealHand,
     performAction,
     newGame,
+    retry,
     gameOver: engine.phase === "match-over",
     isProcessingBots: busy,
+    thinking,
+    engineError,
   };
 }

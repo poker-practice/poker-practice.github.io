@@ -18,7 +18,7 @@ import { legalOf, start, step, type Legal, type View } from './replay';
 import { handSeed, SmallRng } from './rng';
 import tables from './tables.json';
 import { actionLabel, actLabel, positionName, sameAction, toReal, translate } from './translate';
-import { child, expand, root, streetIndex, type Expanded, type Node, type Players } from './tree';
+import { child, expand, root, roundTiesEven, streetIndex, type Expanded, type Node, type Players } from './tree';
 
 /** Buckets per street (card abstraction g200). */
 export const BUCKETS = [169, 200, 200, 200] as const;
@@ -299,7 +299,7 @@ export async function tableDecide(v: View, s: EngineState, data: TableData, rand
     const board = v.board.slice(0, s.community.length);
     const eq = equityVsRandom(v.hole, board, Math.min(opps, 5), handSeed(v.seed, 1000 + s.actions.length));
     const action = fallbackAction(eq, opps, legal, s);
-    debug.chosen = `${actionLabel(action)} (equity ${Math.round(eq * 100)}% against ${opps} random hand${opps === 1 ? '' : 's'})`;
+    debug.chosen = `${actionLabel(action)} (equity ${roundTiesEven(eq * 100)}% against ${opps} random hand${opps === 1 ? '' : 's'})`;
     return { action, dist: [[action, 1]], debug };
   }
   const n = at.ex.acts.length;

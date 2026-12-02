@@ -1,0 +1,10 @@
+# The bots' data files: R2 bucket `poker-practice` (objects under v1/),
+# served at https://poker-files.<account subdomain>.workers.dev.
+name = "poker-files"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "poker-practice"

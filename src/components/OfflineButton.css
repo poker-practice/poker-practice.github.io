@@ -1,0 +1,87 @@
+/* Pinned to the top-right of the safe area, mirroring Show cards
+   (DebugPanel.css). */
+.offline-toggle {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  z-index: 10;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid #3c424e;
+  background: rgba(20, 24, 31, 0.85);
+  color: #aab2bf;
+  font-family: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+.offline-toggle.offline-downloading {
+  border-color: #3f8fb0;
+  color: #b8f4ff;
+}
+
+.offline-toggle.offline-full {
+  border-color: #c0503f;
+  color: #ffd9d2;
+}
+
+.offline-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.offline-dialog {
+  max-width: 360px;
+  padding: 18px 20px 16px;
+  border-radius: 12px;
+  border: 1px solid #424857;
+  background: #1a1d24;
+  color: #e6e8eb;
+  font-size: 16px;
+  line-height: 1.4;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.offline-dialog h2 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.offline-dialog p {
+  margin: 0 0 10px;
+}
+
+.offline-dialog .offline-error {
+  color: #ffb4a6;
+}
+
+.offline-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.offline-buttons button {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid #424857;
+  background: #262a33;
+  color: #e6e8eb;
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.offline-buttons button.primary {
+  border-color: #2a86f0;
+  background: #155fc0;
+  color: #fff;
+}

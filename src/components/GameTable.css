@@ -38,3 +38,55 @@
   right: 24px;
   bottom: 24px;
 }
+
+/* "The bots can't move": at the top of the table in landscape; on a phone,
+   where the action buttons go (there are none to press meanwhile). */
+.engine-error {
+  position: absolute;
+  left: 50%;
+  top: 22px;
+  z-index: 11;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  max-width: 900px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: rgba(60, 12, 12, 0.92);
+  border: 1px solid #c0503f;
+  color: #ffd9d2;
+  font-size: 18px;
+}
+
+.engine-error button {
+  flex: none;
+  padding: 6px 14px;
+  border-radius: 6px;
+  border: 1px solid #c0503f;
+  background: #2a1414;
+  color: #ffd9d2;
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.stage--portrait .engine-error {
+  top: auto;
+  left: 24px;
+  right: 24px;
+  bottom: 24px;
+  transform: none;
+  max-width: none;
+  padding: 22px 26px;
+  gap: 24px;
+  border-radius: 14px;
+  font-size: 32px;
+  line-height: 1.25;
+}
+
+.stage--portrait .engine-error button {
+  padding: 16px 30px;
+  border-radius: 10px;
+  font-size: 32px;
+}

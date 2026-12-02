@@ -10,9 +10,11 @@ import DealerButton from "./DealerButton";
 import ActionPanel from "./ActionPanel";
 import HandResult from "./HandResult";
 import DebugPanel from "./DebugPanel";
+import OfflineButton from "./OfflineButton";
 import { LANDSCAPE, PORTRAIT } from "./layout";
 import type { Layout } from "./layout";
 import { LayoutContext } from "./LayoutContext";
+import type { Thinking } from "../hooks/advance";
 import "./GameTable.css";
 
 interface GameTableProps {
@@ -25,6 +27,11 @@ interface GameTableProps {
   // Show the bots' cards face up, and the toggle for it.
   faceUp?: boolean;
   onToggleFaceUp?: () => void;
+  // The bot whose move is pending (drives the thinking bar on its seat).
+  thinking?: Thinking | null;
+  // Why the bots can't move, with a way to try again.
+  engineError?: string | null;
+  onRetry?: () => void;
 }
 
 // The gap above the stage, in screen pixels: the same as the Show cards
@@ -74,6 +81,9 @@ export default function GameTable({
   isProcessingBots = false,
   faceUp = false,
   onToggleFaceUp,
+  thinking = null,
+  engineError = null,
+  onRetry,
 }: GameTableProps) {
   const area = useRef<HTMLDivElement>(null);
   const { layout, scale, height } = useStage(area);
@@ -91,6 +101,7 @@ export default function GameTable({
       <div className="viewport">
         <div className="viewport-area" ref={area}>
           {onToggleFaceUp && <DebugPanel enabled={faceUp} onToggle={onToggleFaceUp} />}
+          <OfflineButton />
 
           <div
             className={`stage stage--${layout.kind}`}
@@ -127,6 +138,7 @@ export default function GameTable({
                   isActing={gameState.actionOnSeat === p.seat}
                   showdown={gameState.showdown}
                   faceUp={faceUp}
+                  thinking={thinking && thinking.seat === p.seat ? thinking : null}
                 />
               ))}
               {handOver && (
@@ -137,6 +149,13 @@ export default function GameTable({
                 />
               )}
             </PokerTable>
+
+            {engineError && (
+              <div className="engine-error" role="alert">
+                <span>The bots can't move: {engineError}</span>
+                {onRetry && <button onClick={onRetry}>Retry</button>}
+              </div>
+            )}
 
             <div className="action-dock">
               <ActionPanel

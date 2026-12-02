@@ -1,0 +1,13 @@
+{
+  "name": "poker-files",
+  "private": true,
+  "type": "module",
+  "description": "Serves the bots' data files from R2 (deployed by hand: npm run deploy).",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev"
+  },
+  "devDependencies": {
+    "wrangler": "4.170.0"
+  }
+}

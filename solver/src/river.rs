@@ -224,8 +224,10 @@ pub fn decide(cache: &mut Cache, r: &Request) -> Result<Answer, String> {
     let sg = solved.strat.get(&node).ok_or("live solve: no strategy at the current node")?;
     let h = hand(v.hole);
     let probs: Vec<f64> = (0..nd.n as usize).map(|a| sg[a * H + h] as f64).collect();
-    if !(probs.iter().sum::<f64>() > 0.0) || solved.ranges[q][h] <= 0.0 {
-        return Err("live solve: the bot's hand isn't in its range".into());
+    // As on the box, the strategy at the bot's hand is used even when the
+    // ranges give that hand no weight (the hand is still solved).
+    if !(probs.iter().sum::<f64>() > 0.0) {
+        return Err("live solve: no strategy for the bot's hand".into());
     }
     Ok(Answer {
         options: g.actions(nd).to_vec(),
