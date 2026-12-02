@@ -217,7 +217,9 @@ function nextSeat(
   return -1;
 }
 
-export function startHand(prev: EngineState): EngineState {
+// `deck` (optional, for the bot engine's replays): the cards to deal, popped
+// off the end; a fresh shuffled deck when left out.
+export function startHand(prev: EngineState, deck?: Card[]): EngineState {
   const players: EnginePlayer[] = prev.players.map((p) => ({
     ...p,
     holeCards: [],
@@ -248,10 +250,10 @@ export function startHand(prev: EngineState): EngineState {
 
   // Deal two hole cards to every contender. Deal order is cosmetic in a
   // shuffled deck, so we simply go seat by seat.
-  const deck = shuffle(createDeck());
+  const cards = deck ? deck.slice() : shuffle(createDeck());
   for (const p of players) {
     if (p.status !== "out") {
-      p.holeCards = [deck.pop()!, deck.pop()!];
+      p.holeCards = [cards.pop()!, cards.pop()!];
     }
   }
 
@@ -270,7 +272,7 @@ export function startHand(prev: EngineState): EngineState {
     handNumber: prev.handNumber + 1,
     street: "preflop",
     community: [],
-    deck,
+    deck: cards,
     pot: 0,
     currentBet: BIG_BLIND,
     minRaise: BIG_BLIND,

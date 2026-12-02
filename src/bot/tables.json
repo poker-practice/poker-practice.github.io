@@ -1,0 +1,100 @@
+{
+ "2p-s12": {
+  "players": 2,
+  "stack": 12,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 243177
+ },
+ "2p-s24": {
+  "players": 2,
+  "stack": 24,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 832833
+ },
+ "2p-s50": {
+  "players": 2,
+  "stack": 50,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 2370061
+ },
+ "2p-s70": {
+  "players": 2,
+  "stack": 70,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 3636089
+ },
+ "2p-s100": {
+  "players": 2,
+  "stack": 100,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 5352089
+ },
+ "2p-s140": {
+  "players": 2,
+  "stack": 140,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 7504089
+ },
+ "2p-s200": {
+  "players": 2,
+  "stack": 200,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 10521689
+ },
+ "6p-s12": {
+  "players": 6,
+  "stack": 12,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 61812879
+ },
+ "6p-s24": {
+  "players": 6,
+  "stack": 24,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 296383319
+ },
+ "6p-s50": {
+  "players": 6,
+  "stack": 50,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 1362461643
+ },
+ "6p-s70": {
+  "players": 6,
+  "stack": 70,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 2349731351
+ },
+ "6p-s100": {
+  "players": 6,
+  "stack": 100,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 5160762157
+ },
+ "6p-s140": {
+  "players": 6,
+  "stack": 140,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 9839976759
+ },
+ "6p-s200": {
+  "players": 6,
+  "stack": 200,
+  "menu": "v1",
+  "abstraction": "g200",
+  "entries": 16349977485
+ }
+}

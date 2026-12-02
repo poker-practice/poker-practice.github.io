@@ -50,6 +50,9 @@ jobs:
       - run: cargo build --release --example solve
         working-directory: solver
       - run: node solver/tests-wasm/check.mjs solver/target/wasm32-unknown-unknown/release/river_solver.wasm solver/target/release/examples/solve
+      # The bot engine's unit tests (vitest; the big tables' tree counts run
+      # only by hand, with ALL_TABLES=1).
+      - run: npm test
       # Rules-engine sanity check: thousands of random-bot hands.
       - run: npm run simulate
       - run: npm run build
