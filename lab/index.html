@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0b1220" />
+    <!-- Its own manifest and scope, so it installs as a separate Home Screen app. -->
+    <link rel="manifest" href="/lab/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Poker Lab" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>Poker Lab</title>
+    <style>
+      :root { color-scheme: dark; }
+      body {
+        margin: 0;
+        padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+        background: #0b1220;
+        color: #e5e7eb;
+        font: 15px/1.4 -apple-system, system-ui, sans-serif;
+      }
+      h1 { font-size: 20px; margin: 0 0 4px; }
+      p { margin: 0 0 12px; color: #9ca3af; }
+      .buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+      button {
+        padding: 12px 8px;
+        border: 0;
+        border-radius: 8px;
+        background: #1f6feb;
+        color: white;
+        font: inherit;
+        font-weight: 600;
+      }
+      button.secondary { background: #374151; }
+      button:disabled { opacity: 0.5; }
+      #log {
+        white-space: pre-wrap;
+        font: 12px/1.45 ui-monospace, Menlo, monospace;
+        background: #111827;
+        border-radius: 8px;
+        padding: 10px;
+        min-height: 200px;
+        user-select: text;
+        -webkit-user-select: text;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Poker Lab</h1>
+    <p>Tests for the bot engine on this device. Tap the buttons in order, then Copy results and send them over.</p>
+    <div class="buttons">
+      <button id="solve">1. Solver speed</button>
+      <button id="write">2. Write 512 MB</button>
+      <button id="verify">3. Check saved files</button>
+      <button id="persist" class="secondary">Keep storage</button>
+      <button id="wake" class="secondary">Wake Lock</button>
+      <button id="delete" class="secondary">Delete files</button>
+      <button id="copy" class="secondary">Copy results</button>
+      <button id="clear" class="secondary">Clear log</button>
+    </div>
+    <div id="log"></div>
+    <script type="module" src="/src/lab/lab.ts"></script>
+  </body>
+</html>

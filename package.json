@@ -5,21 +5,29 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "predev": "npm run build:solver",
     "build": "tsc -b && vite build",
+    "prebuild": "npm run build:solver",
     "preview": "vite preview",
+    "build:solver": "node scripts/build-solver.mjs",
+    "test": "vitest run",
+    "test:solver": "cd solver && cargo test --release",
     "simulate": "tsx scripts/simulate.ts",
     "icons": "bash scripts/render-icons.sh"
   },
   "dependencies": {
+    "fzstd": "^0.1.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261201.1",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.2.1",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.3.5",
+    "vitest": "^4.1.12"
   }
 }

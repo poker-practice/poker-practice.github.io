@@ -1,0 +1,27 @@
+[package]
+name = "river_solver"
+version = "0.1.0"
+edition = "2021"
+description = "Live river solving for the poker-practice bots, compiled to WebAssembly. A trimmed, independent copy of the 6-max engine's live solver (~/Code/6-max-poker-ai-engine/cfr)."
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+rand = { version = "0.8", features = ["small_rng"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+
+# The tests replay many solves.
+[profile.test]
+opt-level = 3
