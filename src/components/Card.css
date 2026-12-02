@@ -68,12 +68,12 @@
     0 3px 8px rgba(0, 0, 0, 0.45);
 }
 
-/* Portrait stage: your cards larger, the bots' a little smaller, and the
-   board narrow enough for five across the tall table. */
+/* Portrait stage: your cards larger than the bots', and the board small
+   enough that it doesn't crowd the tall table. */
 .stage--portrait .card-lg {
-  width: 110px;
-  height: 154px;
-  font-size: 12px;
+  width: 100px;
+  height: 140px;
+  font-size: 10.9px;
   border-radius: 9px;
 }
 
@@ -84,8 +84,8 @@
 }
 
 .stage--portrait .community-cards .card-lg {
-  width: 96px;
-  height: 134px;
-  font-size: 10.4px;
-  border-radius: 8px;
+  width: 84px;
+  height: 118px;
+  font-size: 9.1px;
+  border-radius: 7px;
 }

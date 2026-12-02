@@ -108,7 +108,7 @@ export const PORTRAIT: Layout = {
   // wide) clears their plates. Seats 2 and 4 bet above the pot label, clear of
   // the side-pots line.
   bet: [
-    { x: 380, y: 740 },
+    { x: 380, y: 700 },
     { x: 250, y: 658 },
     { x: 240, y: 318 },
     { x: 380, y: 248 },
@@ -127,8 +127,8 @@ export const PORTRAIT: Layout = {
   // The top of the side-pots block (portrait anchors it by its top edge, so
   // extra rows grow down toward the board, not into the pot label).
   sidePots: { x: 380, y: 374 },
-  // Five 96px cards + four 8px gaps = 512px, centered on x = 380.
-  board: { x: 124, y: 506 },
+  // Five 84px cards + four 8px gaps = 452px, centered on x = 380.
+  board: { x: 154, y: 506 },
   collectedPot: { x: 380, y: 614 },
   // The bottom of the result box, just above the board (portrait anchors it
   // by its bottom edge, so extra lines grow up into the empty top of the

@@ -126,7 +126,7 @@ export default function PlayerSeat({
               key={i}
               card={card}
               faceDown={!showCards}
-              size="sm"
+              size={player.isHuman ? "lg" : "sm"}
             />
           ))}
         </div>

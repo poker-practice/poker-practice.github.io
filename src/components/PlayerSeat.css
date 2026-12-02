@@ -56,6 +56,16 @@
   top: -128px;
 }
 
+/* Your own cards are larger than the bots', and overlap a little. */
+.seat.is-human .seat-cards {
+  top: -160px;
+  gap: 0;
+}
+
+.seat.is-human .seat-cards .card + .card {
+  margin-left: -6px;
+}
+
 /* Your folded hole cards stay hidden until you hover the seat (or the spot
    where the cards were), then reappear dimmed under the FOLD tab. */
 .seat-cards.folded-peek {
@@ -197,6 +207,10 @@
 
 .stage--portrait .seat-cards {
   top: -124px;
+}
+
+.stage--portrait .seat.is-human .seat-cards {
+  top: -166px;
 }
 
 .stage--portrait .seat-label {
