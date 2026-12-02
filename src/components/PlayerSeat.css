@@ -162,12 +162,13 @@
   background: linear-gradient(180deg, #2a86f0, #155fc0);
 }
 
-/* The thinking bar, under the plate while this seat's move is pending. */
+/* The thinking bar, hanging from the plate's bottom edge (touching it) while
+   this seat's move is pending. */
 .seat-think {
   position: absolute;
   z-index: 2;
   left: -80px;
-  top: 44px;
+  top: 38px;
   width: 160px;
   height: 7px;
   border-radius: 4px;
@@ -229,7 +230,7 @@
 
 .stage--portrait .seat-think {
   left: -75px;
-  top: 48px;
+  top: 42px;
   width: 150px;
   height: 10px;
   border-radius: 5px;

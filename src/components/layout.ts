@@ -64,7 +64,7 @@ export const LANDSCAPE: Layout = {
     { x: 1180, y: 611 },
   ],
   // Seat 3's bet sits low enough to clear the thinking bar under its plate
-  // (bar 172-179, chip from 187). The pot label and side pots sit below it,
+  // (bar 166-173, chip from 187). The pot label and side pots sit below it,
   // just above the board.
   bet: [
     { x: 670, y: 584 },
