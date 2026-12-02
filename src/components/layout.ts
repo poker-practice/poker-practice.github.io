@@ -63,11 +63,14 @@ export const LANDSCAPE: Layout = {
     { x: 1155, y: 211 },
     { x: 1180, y: 611 },
   ],
+  // Seat 3's bet sits low enough to clear the thinking bar under its plate
+  // (bar 172-179, chip from 187). The pot label and side pots sit below it,
+  // just above the board.
   bet: [
     { x: 670, y: 584 },
     { x: 345, y: 551 },
     { x: 365, y: 241 },
-    { x: 670, y: 201 },
+    { x: 670, y: 217 },
     { x: 975, y: 241 },
     { x: 995, y: 551 },
   ],
@@ -79,8 +82,8 @@ export const LANDSCAPE: Layout = {
     { x: 1040, y: 294 },
     { x: 1082, y: 484 },
   ],
-  potLabel: { x: 670, y: 256 },
-  sidePots: { x: 670, y: 292 },
+  potLabel: { x: 670, y: 272 },
+  sidePots: { x: 670, y: 308 },
   // Five 92px cards + four 10px gaps = 500px, centered on x = 670.
   board: { x: 420, y: 390 },
   collectedPot: { x: 670, y: 508 },
