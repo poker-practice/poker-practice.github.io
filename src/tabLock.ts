@@ -1,10 +1,16 @@
-// One tab at a time plays: the one holding the Web Lock TAB_LOCK. Another
-// tab shows "Poker is open in another tab" (components/OtherTab.tsx), queued
-// for the lock, so it takes over by itself when the playing tab closes (if
-// it's out of sight, after a moment: the playing tab may only be reloading);
-// its Play here takes the lock at once (`steal`), and the tab that had it
-// goes back to waiting. Two tabs would otherwise overwrite each other's saved
-// match, and a browser lets one tab at a time open the saved data's files.
+// One tab at a time plays: the one holding the Web Lock TAB_LOCK. The newest
+// tab plays: opening or reloading the app takes the lock (`steal`), and the
+// tab that had it shows "Poker is open in another tab"
+// (components/OtherTab.tsx), queued for the lock, so it takes over by itself
+// when the playing tab closes (if it's out of sight, after a moment: the
+// playing tab may only be reloading); its Play here takes the lock back. Two
+// tabs would otherwise overwrite each other's saved match, and a browser lets
+// one tab at a time open the saved data's files.
+//
+// Why the newest tab and not the first: Chrome on iOS loads the app in a
+// hidden page while you type its address (Preload webpages), and that copy
+// can end up holding the lock where nobody can see or close it. Taking the
+// lock at start means the tab you opened plays, whatever had it.
 //
 // A module-level singleton (React's StrictMode can't request twice), started
 // by claimTab() in main.tsx before the first render.
@@ -88,7 +94,7 @@ function later() {
   cancelLater = cancel;
 }
 
-/** Start: play if no other tab is, else wait for it. */
+/** Start: play here, taking the lock from any tab that has it. */
 export function claimTab(): void {
   if (claimed) return;
   claimed = true;
@@ -98,7 +104,7 @@ export function claimTab(): void {
     setState("active");
     return;
   }
-  request({ ifAvailable: true });
+  request({ steal: true });
 }
 
 /** Play here: take the lock from the tab that has it. */

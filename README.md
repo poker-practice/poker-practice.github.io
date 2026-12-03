@@ -23,8 +23,9 @@ the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
 - **Settings** (the gear, top-right): offline mode, for now. Next to the gear,
   offline mode shows the download's progress, then a green circle once the
   data is saved.
-- **One tab at a time**: a second tab says *Poker is open in another tab*,
-  with **Play here**; it takes over by itself when the playing tab closes.
+- **One tab at a time**: the tab you opened last plays. The one it took over
+  from says *Poker is open in another tab*, with **Play here**, and takes over
+  by itself when the playing tab closes.
 - **Stacks survive a refresh**: the match (stacks, button, hand count) is saved
   in the browser between hands; a hand in progress is dealt again.
 - **Show cards** (top-left toggle, remembered): every bot's hole cards face up,
@@ -101,10 +102,14 @@ the browser removes the files, offline mode shows as off.
 
 **One tab at a time** (`src/tabLock.ts`): a browser lets one tab at a time
 open the files, and two tabs would overwrite each other's saved match. The
-playing tab holds a Web Lock; another tab waits for it (taking over when the
-playing tab closes) or takes it with **Play here**. The bot worker that has
-the files open holds a second lock, so the next tab's worker opens them as
-soon as the old one lets go (meanwhile it plays from the network).
+playing tab holds a Web Lock, and a tab takes it as it opens: the newest tab
+plays. (Chrome on iOS loads the app in a hidden page while you type its
+address, and that copy can end up holding the lock out of sight; a tab that
+waited for it could wait forever.) The tab it was taken from waits for it
+(taking over when the playing tab closes) or takes it back with **Play
+here**. The bot worker that has the files open holds a second lock, so the
+next tab's worker opens them as soon as the old one lets go (meanwhile it
+plays from the network).
 
 ### Data pipeline
 
