@@ -1,55 +1,21 @@
-import { useState } from "react";
-import { useGameState } from "./hooks/useGameState";
-import GameTable from "./components/GameTable";
+import { useEffect } from "react";
+import { useTabState } from "./tabLock";
+import { shutdown } from "./bot/client";
+import Game from "./Game";
+import OtherTab from "./components/OtherTab";
 
-// "Show cards" is remembered between visits.
-const DEBUG_KEY = "6max-debug";
-
-function loadDebug(): boolean {
-  try {
-    return localStorage.getItem(DEBUG_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
+// One tab at a time plays (src/tabLock.ts): this one shows the game, or
+// "open in another tab" while another plays.
 export default function App() {
-  const {
-    gameState,
-    dealHand,
-    performAction,
-    newGame,
-    gameOver,
-    isProcessingBots,
-    retry,
-    thinking,
-    engineError,
-  } = useGameState();
-  const [debug, setDebug] = useState(loadDebug);
+  const tab = useTabState();
 
-  const toggleDebug = () => {
-    const next = !debug;
-    setDebug(next);
-    try {
-      localStorage.setItem(DEBUG_KEY, next ? "1" : "0");
-    } catch {
-      // storage unavailable: the toggle still works for this page
-    }
-  };
+  // Another tab took over: stop this tab's bots, which lets go of the
+  // saved data's files for that tab.
+  useEffect(() => {
+    if (tab === "waiting") void shutdown();
+  }, [tab]);
 
-  return (
-    <GameTable
-      gameState={gameState}
-      onDeal={dealHand}
-      onAction={performAction}
-      gameOver={gameOver}
-      onNewGame={newGame}
-      isProcessingBots={isProcessingBots}
-      faceUp={debug}
-      onToggleFaceUp={toggleDebug}
-      thinking={thinking}
-      engineError={engineError}
-      onRetry={retry}
-    />
-  );
+  if (tab === "waiting") return <OtherTab />;
+  if (tab === "starting") return <div className="app-screen" />;
+  return <Game />;
 }

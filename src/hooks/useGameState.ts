@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import type { BetAction, GameState } from "../types";
 import { createTable, startHand, applyAction } from "../engine/game";
 import type { EngineState } from "../engine/game";
@@ -9,6 +9,7 @@ import * as bots from "../bot/client";
 import { BotError } from "../bot/client";
 import { toGameState, fromBetAction } from "../engine/adapt";
 import { advance, AdvanceError } from "./advance";
+import { isActiveTab } from "../tabLock";
 import type { Thinking } from "./advance";
 
 export type { Thinking };
@@ -52,8 +53,18 @@ export function useGameState(): {
   const set = useCallback((s: EngineState) => {
     engineRef.current = s;
     setEngine(s);
-    saveTable(s);
+    // Only the tab that's playing keeps the match (src/tabLock.ts).
+    if (isActiveTab()) saveTable(s);
   }, []);
+
+  // The table goes away (another tab took over): a bot run still going is
+  // discarded.
+  useEffect(
+    () => () => {
+      generation.current++;
+    },
+    [],
+  );
 
   // Show `start`, then let the bots play until the human is up again,
   // showing each move as it comes in.

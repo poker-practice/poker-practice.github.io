@@ -9,13 +9,18 @@ const RETRIES = 2;
 
 const online = () => (typeof navigator === 'undefined' ? true : navigator.onLine);
 
-/** Fetch with the time limit, retrying network failures and 5xx/429. */
+/** Fetch with the time limit, retrying network failures and 5xx/429. A
+ *  caller's `init.signal` stops it (no retry after that). */
 export async function fetchData(url: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<Response> {
+  const stop = init.signal ?? null;
   let last = '';
   for (let attempt = 0; attempt <= RETRIES; attempt++) {
     if (attempt > 0) await new Promise((r) => setTimeout(r, 500 * 3 ** (attempt - 1)));
+    stop?.throwIfAborted();
     const ctl = new AbortController();
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
+    const abort = () => ctl.abort(stop?.reason);
+    stop?.addEventListener('abort', abort);
     try {
       const r = await fetch(url, { ...init, signal: ctl.signal });
       // The body arrives within the time limit too.
@@ -25,10 +30,12 @@ export async function fetchData(url: string, init: RequestInit = {}, timeoutMs =
       if (r.status !== 429 && r.status < 500) break;
     } catch (e) {
       if (e instanceof DataError) throw e;
+      stop?.throwIfAborted();
       last = e instanceof Error ? e.message : String(e);
       if (!online()) break;
     } finally {
       clearTimeout(timer);
+      stop?.removeEventListener('abort', abort);
     }
   }
   if (!online()) throw new DataError('offline', 'No internet connection.');

@@ -44,10 +44,11 @@ function getData(): Promise<ExportData> {
       }
       const net = networkSource(dataUrl);
       let source: Source = net;
-      // The saved files may be held by another tab: then play from the network.
-      const usable = st && (await st.attach(manifest, text, dataUrl).then(() => true, () => false));
-      if (st && usable) {
-        st.resume();
+      if (st) {
+        // With offline mode on, open the saved files and resume the
+        // download. A tab handing over may still have them open: then they
+        // open when it lets go, and reads use the network meanwhile.
+        await st.attach(manifest, text, dataUrl).catch(() => {});
         source = {
           async read(name, offset, length, opts) {
             const saved = opts?.reload ? null : st.read(name, offset, length);
@@ -117,6 +118,7 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
         post({ id: m.id, ok: true });
         return;
       case 'decide': {
+        // m.settings: the player's settings (none the bots read yet).
         const t0 = performance.now();
         const d = await decide(view(m.view), await getData(), solvers);
         post({ id: m.id, ok: true, action: d.action, live: d.live, liveError: d.liveError, ms: performance.now() - t0 });
@@ -148,6 +150,19 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
         await getData();
         await st.start();
         post({ id: m.id, ok: true, offline: st.status() });
+        return;
+      }
+      case 'stopOffline': {
+        const st = await getStore();
+        if (st) await st.remove();
+        post({ id: m.id, ok: true, offline: st ? st.status() : { state: 'unsupported', done: 0, total: 0 } });
+        return;
+      }
+      case 'shutdown': {
+        // Let go of the saved files (not opening them just to close them).
+        const st = store ? await store : null;
+        await st?.close();
+        post({ id: m.id, ok: true });
         return;
       }
     }

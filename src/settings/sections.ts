@@ -1,0 +1,13 @@
+// The Settings page's sections, in order. A new one: a component (its rows,
+// reading and changing settings with useSetting from store.ts) and an entry
+// here.
+import type { ComponentType } from "react";
+import OfflineSection from "./OfflineSection";
+
+export interface Section {
+  id: string;
+  title: string;
+  Component: ComponentType;
+}
+
+export const SECTIONS: Section[] = [{ id: "offline", title: "Offline", Component: OfflineSection }];

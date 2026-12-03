@@ -16,13 +16,21 @@ export interface WireView {
 
 export type ErrorKind = 'offline' | 'unreachable' | 'missing' | 'corrupt' | 'bug';
 
+/** The player's settings the bots play by (src/settings/store.ts), sent
+ *  with every decision. None yet: live turn solving will be the first. */
+export type BotSettings = Record<string, never>;
+
 export type Request =
   | { id: number; kind: 'init'; dataUrl: string; manifest: string }
-  | { id: number; kind: 'decide'; view: WireView }
+  | { id: number; kind: 'decide'; view: WireView; settings: BotSettings }
   /** A street was dealt: fetch what the bots will need. */
   | { id: number; kind: 'warm'; board: string[]; solver: boolean }
   | { id: number; kind: 'offlineStatus' }
-  | { id: number; kind: 'startDownload' };
+  | { id: number; kind: 'startDownload' }
+  /** Offline mode off: stop the download and delete the saved data. */
+  | { id: number; kind: 'stopOffline' }
+  /** This tab stops playing (another took over): let go of the saved files. */
+  | { id: number; kind: 'shutdown' };
 
 export type Reply =
   | { id: number; ok: true; action?: Action; live?: boolean; liveError?: string; ms?: number; offline?: OfflineStatus }
@@ -38,9 +46,13 @@ export type OfflineState = 'unsupported' | 'none' | 'downloading' | 'paused' | '
 
 export interface OfflineStatus {
   state: OfflineState;
-  /** Bytes saved and checked, and in all. */
+  /** Bytes saved and checked, and in all (the data's size, also before the
+   *  download starts; 0 while that isn't known). */
   done: number;
   total: number;
   /** Why the download stopped, when it did. */
   message?: string;
+  /** Another tab still has the saved files open: this tab opens them when
+   *  it lets go (and plays from the network meanwhile). */
+  waiting?: boolean;
 }

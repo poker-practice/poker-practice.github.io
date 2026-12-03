@@ -1,0 +1,62 @@
+/* Pinned to the top-right of the safe area, outside the scaled stage,
+   mirroring Show cards (DebugPanel.css): level with the table's top. */
+.settings-corner {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  z-index: 10;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Below the installed app's status-bar blur, like Show cards. */
+.standalone .settings-corner {
+  top: 54px;
+}
+
+.settings-gear {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid #3c424e;
+  background: rgba(20, 24, 31, 0.85);
+  color: #aab2bf;
+  cursor: pointer;
+}
+
+.offline-indicator {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.offline-indicator.offline-on {
+  color: #17a673;
+}
+
+.offline-indicator.offline-downloading {
+  color: #b8f4ff;
+}
+
+.offline-indicator.offline-paused {
+  color: #aab2bf;
+}
+
+.offline-indicator.offline-full {
+  color: #ffd9d2;
+}

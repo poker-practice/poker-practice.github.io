@@ -10,7 +10,7 @@ import DealerButton from "./DealerButton";
 import ActionPanel from "./ActionPanel";
 import HandResult from "./HandResult";
 import DebugPanel from "./DebugPanel";
-import OfflineButton from "./OfflineButton";
+import SettingsCorner from "./SettingsCorner";
 import { LANDSCAPE, PORTRAIT } from "./layout";
 import type { Layout } from "./layout";
 import { LayoutContext } from "./LayoutContext";
@@ -33,6 +33,8 @@ interface GameTableProps {
   // Why the bots can't move, with a way to try again.
   engineError?: string | null;
   onRetry?: () => void;
+  // The gear (top-right) and offline mode's indicator open Settings.
+  onOpenSettings: () => void;
 }
 
 // The gap above the stage, in screen pixels: the same as the Show cards
@@ -87,6 +89,7 @@ export default function GameTable({
   thinking = null,
   engineError = null,
   onRetry,
+  onOpenSettings,
 }: GameTableProps) {
   const area = useRef<HTMLDivElement>(null);
   const { layout, scale, height } = useStage(area);
@@ -104,7 +107,7 @@ export default function GameTable({
       <div className="viewport">
         <div className="viewport-area" ref={area}>
           {onToggleFaceUp && <DebugPanel enabled={faceUp} onToggle={onToggleFaceUp} />}
-          <OfflineButton />
+          <SettingsCorner onOpen={onOpenSettings} />
 
           <div
             className={`stage stage--${layout.kind}`}

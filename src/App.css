@@ -30,3 +30,14 @@ body {
 button {
   touch-action: manipulation;
 }
+
+/* A whole-window screen of its own (the table has .viewport, GameTable.css):
+   the table's background, edge to edge, with the content kept inside the
+   safe area. */
+.app-screen {
+  position: fixed;
+  inset: 0;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: radial-gradient(ellipse at 50% 15%, #1c2a44 0%, #0e1627 50%, #060a12 100%);
+  color: #e6e8eb;
+}

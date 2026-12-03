@@ -6,7 +6,8 @@
 //
 // Writes <out>/packs/<hash>.bin and <out>/manifest.<hash>.json, and
 // src/bot/data-version.ts naming the manifest. With table keys, only those
-// tables (for trying it out).
+// tables (for trying it out): data-version.ts is left alone, and the app
+// reads the trial export when built with VITE_MANIFEST=<the name printed>.
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs';
 import { cpus } from 'node:os';
@@ -241,8 +242,13 @@ const text = JSON.stringify(manifest);
 const name = `manifest.${createHash('sha256').update(text).digest('hex').slice(0, 16)}.json`;
 writeFileSync(join(outDir, name), text);
 const total = manifest.packs.reduce((t, p) => t + p.size, 0);
-writeFileSync(
-  new URL('../../src/bot/data-version.ts', import.meta.url),
-  `// Written by tools/export/export.ts: the data the bots read.\nexport const MANIFEST = '${name}';\nexport const DATA_BYTES = ${total};\n`,
-);
+if (only.length === 0) {
+  writeFileSync(
+    new URL('../../src/bot/data-version.ts', import.meta.url),
+    `// Written by tools/export/export.ts: the data the bots read.\nexport const MANIFEST = '${name}';\nexport const DATA_BYTES = ${total};\n`,
+  );
+} else {
+  // A trial export: the app reads it only when asked to.
+  console.log(`VITE_MANIFEST=${name}`);
+}
 log(`${name}: ${manifest.packs.length} packs, ${(total / 1e9).toFixed(2)} GB`);

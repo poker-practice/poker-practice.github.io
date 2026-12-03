@@ -19,7 +19,12 @@ the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
   on this device; it slows down so it never runs out). Each seat's tab
   (CALL / RAISE / FOLD ...) shows what that player did this street.
 - **No connection**: if the bots can't get their data, a red banner says why,
-  with **Retry**.
+  with **Retry**. With [offline mode](#offline-mode) on, they don't need it.
+- **Settings** (the gear, top-right): offline mode, for now. Next to the gear,
+  offline mode shows the download's progress, then a green circle once the
+  data is saved.
+- **One tab at a time**: a second tab says *Poker is open in another tab*,
+  with **Play here**; it takes over by itself when the playing tab closes.
 - **Stacks survive a refresh**: the match (stacks, button, hand count) is saved
   in the browser between hands; a hand in progress is dealt again.
 - **Show cards** (top-left toggle, remembered): every bot's hole cards face up,
@@ -82,13 +87,24 @@ The TypeScript engine is checked against the box's engine (`sixmax serve`)
 on a corpus of 5,300 spots (`tools/parity/`): table decisions match exactly,
 river solves within 1e-4.
 
-### Offline play (installed iPhone app)
+### Offline mode
 
-In the Home Screen app, **Enable Offline** (top-right) downloads every piece
-into the app's private storage (OPFS), checking each 8 MB chunk's SHA-256.
-A download resumes where it stopped; the app keeps working meanwhile, and a
-service worker (`dist/sw.js`, registered only once offline play is on) keeps
-the app itself available. If iOS removes the files, the button comes back.
+**Settings → Offline mode** downloads every piece (1.9 GB) into the browser's
+private storage (OPFS), checking each 8 MB chunk's SHA-256, so the bots play
+without the internet and without waiting on the network. Any browser that
+can keep the files offers it (Chrome and Safari, the installed iPhone app
+too; a private window can't). A download resumes where it stopped (by itself
+after a dropped connection); the app keeps working meanwhile. While offline
+mode is on, a service worker (`dist/sw.js`) keeps the app itself available.
+Turning it off (it asks first) deletes the files and the service worker. If
+the browser removes the files, offline mode shows as off.
+
+**One tab at a time** (`src/tabLock.ts`): a browser lets one tab at a time
+open the files, and two tabs would overwrite each other's saved match. The
+playing tab holds a Web Lock; another tab waits for it (taking over when the
+playing tab closes) or takes it with **Play here**. The bot worker that has
+the files open holds a second lock, so the next tab's worker opens them as
+soon as the old one lets go (meanwhile it plays from the network).
 
 ### Data pipeline
 
@@ -109,6 +125,14 @@ reads; commit it with the upload. The Worker is deployed by hand
 npx tsx tools/dev-files-server.ts ~/poker-data/v1 --latency 80
 VITE_DATA_URL=http://localhost:8788/v1/ npm run dev
 ```
+
+A trial export of some tables (table keys after the output folder) leaves
+`data-version.ts` alone and prints the manifest's name; build with
+`VITE_MANIFEST=<that name>` to use it. Every table but `6p-s140` and
+`6p-s200` comes to 0.6 GB, under the ~0.9 GB that Playwright's WebKit
+allows, for testing offline mode with the Safari engine
+(`npx playwright install --with-deps webkit`). Those two are the depths of
+a 100bb match, so test from a shorter one.
 
 ## Running locally
 
@@ -157,8 +181,11 @@ tools/
   dev-files-server.ts   the Worker's protocol from a local export
   service-worker.js     template for dist/sw.js (see vite.config.ts)
 src/
-  main.tsx              entry — mounts <App>
-  App.tsx               wires the useGameState hook to <GameTable>
+  main.tsx              entry — claims the tab, mounts <App>
+  App.tsx               the game, or "open in another tab"
+  Game.tsx              wires the useGameState hook to <GameTable> and Settings
+  tabLock.ts            one tab at a time (Web Locks)
+  serviceWorker.ts      the service worker, on while offline mode is
   App.css               global reset, fonts, touch behavior
   types.ts              UI-facing GameState/Player/Card/BetAction contract
   hooks/
@@ -166,12 +193,20 @@ src/
                         and the error banner
     advance.ts          plays the bots' moves and streets to your next turn
   bot/                  the CFR bots (see How the bots work)
-    client.ts           the page's side: bestMove, timing, offline calls
+    client.ts           the page's side: bestMove, timing, offline calls,
+                        shutdown (another tab took over)
     bot.worker.ts       the worker: engine, solver, data, offline download
     tree, replay, translate, table, live, engine
                         the engine, ported from the box
     data, format, network, offline
                         reading the data: pieces, layout, R2, OPFS
+  settings/
+    store.ts            the player's settings (localStorage), sent to the bots
+    sections.ts         the Settings page's sections
+    SettingsPage        the page (#settings), over the table
+    OfflineSection      offline mode: the switch, progress, turning it off
+    useOffline.tsx      offline mode's state (shared), wake lock, service worker
+    eta.ts              the download's time left
   engine/
     cards.ts            52-card deck, shuffle, card formatting
     evaluator.ts        best-5-of-7 hand ranking + comparison
@@ -188,7 +223,9 @@ src/
     PlayerSeat          plate, hole cards, action label
     ActionPanel         chip bet sizing + action buttons
     DebugPanel          the Show cards toggle
-    OfflineButton       Enable Offline (installed iPhone app)
+    SettingsCorner      the gear and offline mode's indicator (top-right)
+    OtherTab            "Poker is open in another tab", Play here
+    ConfirmDialog, icons
     Card, CommunityCards, PotDisplay, ChipStack, DealerButton,
     HandResult
 ```

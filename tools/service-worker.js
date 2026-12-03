@@ -1,6 +1,6 @@
 // The app's service worker (dist/sw.js, written by the build from this
-// template; see vite.config.ts). Registered only once offline play is on,
-// so the installed app opens without a connection. The bots' data isn't
+// template; see vite.config.ts). On while offline mode is on (Settings), so
+// the app opens without a connection. The bots' data isn't
 // here: the bot worker keeps it in OPFS.
 //
 // - Install: cache this version's files all at once (addAll fails as a whole).
@@ -8,6 +8,8 @@
 //   open on the old version can load its remaining files), drop the rest.
 // - Pages: the network first (3 s), else the cached app.
 // - Other same-site files: the cache first. Other sites: left alone.
+// Lookups ignore Vary: the cached files are this version's, and a server's
+// Vary (vite preview's Origin, say) would miss a module script's request.
 const VERSION = __VERSION__;
 const ASSETS = __ASSETS__;
 const CACHE = `app-${VERSION}`;
@@ -54,7 +56,7 @@ self.addEventListener('fetch', (event) => {
           if (r.ok) return r;
           throw new Error(`HTTP ${r.status}`);
         } catch {
-          const cached = await caches.match('/', { cacheName: CACHE });
+          const cached = await caches.match('/', { cacheName: CACHE, ignoreVary: true });
           if (cached) return cached;
           return fetch(req);
         }
@@ -62,5 +64,5 @@ self.addEventListener('fetch', (event) => {
     );
     return;
   }
-  event.respondWith(caches.match(req).then((hit) => hit ?? fetch(req)));
+  event.respondWith(caches.match(req, { ignoreVary: true }).then((hit) => hit ?? fetch(req)));
 });

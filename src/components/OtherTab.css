@@ -1,0 +1,9 @@
+.other-tab {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.other-tab-card {
+  margin: 20px;
+}

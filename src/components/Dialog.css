@@ -1,0 +1,70 @@
+/* A dialog over everything (the Settings page too): a dimmed backdrop and a
+   card with its buttons at the bottom right. */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.6);
+}
+
+.dialog {
+  max-width: 360px;
+  padding: 18px 20px 16px;
+  border-radius: 12px;
+  border: 1px solid #424857;
+  background: #1a1d24;
+  color: #e6e8eb;
+  font-size: 16px;
+  line-height: 1.4;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+}
+
+.dialog h2 {
+  margin: 0 0 10px;
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.dialog p {
+  margin: 0 0 10px;
+}
+
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+/* The buttons in dialogs and on the Settings page. */
+.dialog-button {
+  padding: 8px 16px;
+  border-radius: 8px;
+  border: 1px solid #424857;
+  background: #262a33;
+  color: #e6e8eb;
+  font-family: inherit;
+  font-size: 16px;
+  cursor: pointer;
+}
+
+.dialog-button.primary {
+  border-color: #2a86f0;
+  background: #155fc0;
+  color: #fff;
+}
+
+.dialog-button.danger {
+  border-color: #c0503f;
+  background: #8e2f22;
+  color: #fff;
+}
+
+.dialog-button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

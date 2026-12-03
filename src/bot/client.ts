@@ -7,6 +7,7 @@
 //   expectedMs(state)       // how long the move should take, learned here
 //   warm(state)             // a street was dealt: fetch what the bots need
 //   newMatch()              // New Game: later hands get new ids
+//   shutdown()              // this tab stops playing: stop the worker
 import type { Action, EngineState } from '../engine/game';
 import { MANIFEST } from './data-version';
 import { liveSeats } from './live';
@@ -15,6 +16,7 @@ import type { ErrorKind, OfflineEvent, OfflineStatus, Reply, Request, WireView }
 import { replay } from './replay';
 import { parseCard } from './cards';
 import { fnv1a64 } from './rng';
+import { botSettings } from '../settings/store';
 
 export class BotError extends Error {
   readonly kind: ErrorKind;
@@ -25,6 +27,8 @@ export class BotError extends Error {
 }
 
 const dataUrl: string = import.meta.env.VITE_DATA_URL ?? DATA_URL;
+// A trial export (tools/export/export.ts with table keys) when testing.
+const manifest: string = import.meta.env.VITE_MANIFEST ?? MANIFEST;
 
 // Hand ids: one random id per page load, a game count (New Game starts the
 // hand count over) and the hand number. A hand's id seeds its bet-size
@@ -66,7 +70,7 @@ function call(req: Body): Promise<Reply> {
       pending.clear();
     };
     worker = w;
-    w.postMessage({ id: nextId++, kind: 'init', dataUrl, manifest: MANIFEST } satisfies Request);
+    w.postMessage({ id: nextId++, kind: 'init', dataUrl, manifest } satisfies Request);
   }
   const id = nextId++;
   return new Promise((resolve, reject) => {
@@ -148,7 +152,7 @@ export function expectedMs(s: EngineState): number {
 
 export async function bestMove(s: EngineState): Promise<Action> {
   const t0 = performance.now();
-  const r = await call({ kind: 'decide', view: wireView(s) });
+  const r = await call({ kind: 'decide', view: wireView(s), settings: botSettings() });
   if (!r.ok) throw new BotError(r.error.kind, r.error.message);
   record(r.live ? 'live' : 'table', performance.now() - t0);
   if (r.liveError) console.warn(`river solve failed, played from the table: ${r.liveError}`);
@@ -184,4 +188,28 @@ export async function startDownload(): Promise<OfflineStatus> {
   const r = await call({ kind: 'startDownload' });
   if (!r.ok) throw new BotError(r.error.kind, r.error.message);
   return r.offline!;
+}
+
+/** Turn offline mode off: stop the download and delete the saved data. */
+export async function stopOffline(): Promise<OfflineStatus> {
+  const r = await call({ kind: 'stopOffline' });
+  if (!r.ok) throw new BotError(r.error.kind, r.error.message);
+  return r.offline!;
+}
+
+// --- this tab stops playing ------------------------------------------------------
+
+/** Another tab took over: the worker closes the saved files (so that tab's
+ *  worker can open them) and stops. Anything still waiting fails. A later
+ *  call starts a new worker. */
+export async function shutdown(): Promise<void> {
+  const w = worker;
+  if (!w) return;
+  // Waits for the files to close, but not for long: a worker busy with a
+  // long move is stopped as it is (the browser closes its files).
+  await Promise.race([call({ kind: 'shutdown' }).catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
+  w.terminate();
+  if (worker === w) worker = null;
+  for (const p of pending.values()) p.reject(new BotError('bug', 'The bots stopped: another tab is playing.'));
+  pending.clear();
 }
