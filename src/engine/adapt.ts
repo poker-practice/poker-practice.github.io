@@ -81,9 +81,15 @@ export function toGameState(s: EngineState): GameState {
   // Side-pot breakdown is only meaningful (and only shown) once someone is
   // all-in; otherwise the SB/BB size difference would surface as a spurious
   // "side pot" every hand. Off-showdown we show one consolidated pot.
+  //
+  // The pots are the chips already gathered into the middle. This street's
+  // bets stay in front of the players until the betting ends, when any part
+  // that no one matched goes back (engine/game.ts returnUnmatched), so a bet
+  // bigger than anyone can call never shows as a side pot.
   const anyAllIn = s.players.some((p) => p.status === "allin");
+  const gathered = s.players.map((p) => ({ ...p, commit: p.commit - p.bet }));
   const pots: SidePot[] = anyAllIn
-    ? buildPots(s.players).map((pot) => ({
+    ? buildPots(gathered).map((pot) => ({
         amount: pot.amount,
         eligibleSeats: pot.eligible,
       }))
@@ -114,6 +120,7 @@ export function toGameState(s: EngineState): GameState {
     humanSeat: 0,
     showdown,
     winners: s.results?.winners ?? [],
+    splitPot: s.results?.split ?? false,
     actionOnSeat: s.phase === "betting" ? s.toAct : -1,
     humanCanAct: humanToAct,
     canCheck: legal?.canCheck ?? false,

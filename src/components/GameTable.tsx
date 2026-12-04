@@ -151,6 +151,7 @@ export default function GameTable({
                 <HandResult
                   winners={gameState.winners}
                   players={gameState.players}
+                  splitPot={gameState.splitPot}
                   gameOverMessage={gameState.gameOverMessage}
                 />
               )}

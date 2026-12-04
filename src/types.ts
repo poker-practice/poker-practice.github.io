@@ -53,6 +53,7 @@ export type BetAction =
 
 export interface Winner {
   seat: number;
+  // What the player gained in the hand: chips won, less chips put in.
   amountWon: number;
   handDescription: string;
 }
@@ -69,7 +70,10 @@ export interface GameState {
   // True only when the hand reached a real showdown. On a fold-win (everyone
   // else folded) it's false, so the winner's hole cards stay concealed.
   showdown: boolean;
+  // The players who came out of the hand ahead.
   winners: Winner[];
+  // A showdown that left no one ahead: tied hands got back what they put in.
+  splitPot: boolean;
   actionOnSeat: number;
   humanCanAct: boolean;
   minRaiseAmount: number;

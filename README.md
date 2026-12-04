@@ -61,6 +61,12 @@ the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
   the betting to players who already acted (they may only call or fold), unless
   several short all-ins add up to a full raise.
 - **Split pots**: odd chips go to the first winner left of the button.
+- **Chips no one matched** go back to the player who bet them when the betting
+  ends, as a dealer hands back an uncalled bet. The side pots shown are only
+  the chips already gathered into the middle.
+- **Results** list each player who came out of the hand ahead, with what they
+  gained (chips won, less chips put in). A showdown that leaves no one ahead
+  says **Split pot**.
 
 ## How the bots work
 
@@ -154,8 +160,9 @@ version and the `wasm32-unknown-unknown` target; `npm run dev` and
 - `npm test` runs the unit tests (vitest); `npm run test:solver` the solver's
   Rust tests.
 - `npm run simulate [hands]` plays thousands of hands with every seat on the
-  random bot, checking that no chips are made or lost, no stack goes negative
-  and every hand finishes.
+  random bot, checking that no chips are made or lost, no stack goes negative,
+  every hand finishes, no chips no one matched are left in the pot, and each
+  hand's winners are exactly the players who came out ahead.
 - `npm run icons` re-renders the app icons (`public/apple-touch-icon.png`,
   `public/icons/*.png`) from `scripts/icon.svg` with headless Chrome
   (`CHROME=/path/to/chrome` to use another binary). `public/favicon.svg` is the
