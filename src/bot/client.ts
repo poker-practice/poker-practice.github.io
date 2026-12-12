@@ -4,7 +4,6 @@
 //
 //   await bestMove(state)   // -> an Action for state.toAct (or a BotError)
 //   isLiveSolve(state)      // the move is a river solve (the bar shows at once)
-//   expectedMs(state)       // how long the move should take, learned here
 //   warm(state)             // a street was dealt: fetch what the bots need
 //   newMatch()              // New Game: later hands get new ids
 //   shutdown()              // this tab stops playing: stop the worker
@@ -112,49 +111,11 @@ export function isLiveSolve(s: EngineState): boolean {
   }
 }
 
-// --- timing ------------------------------------------------------------------
-// The thinking bar's pace: the median of this device's last moves of each
-// kind (kept across visits), leaving out each page load's first, which
-// pays for loading the solver and the first pieces.
-const TIMES_KEY = 'bot-times';
-const DEFAULTS = { table: 300, live: 2500 };
-type Kind = keyof typeof DEFAULTS;
-const times: Record<Kind, number[]> = (() => {
-  try {
-    const t = JSON.parse(localStorage.getItem(TIMES_KEY) ?? '{}');
-    return { table: Array.isArray(t.table) ? t.table : [], live: Array.isArray(t.live) ? t.live : [] };
-  } catch {
-    return { table: [], live: [] };
-  }
-})();
-const seen: Record<Kind, boolean> = { table: false, live: false };
-
-function record(kind: Kind, ms: number) {
-  if (!seen[kind]) {
-    seen[kind] = true;
-    return;
-  }
-  times[kind] = [...times[kind], Math.round(ms)].slice(-15);
-  try {
-    localStorage.setItem(TIMES_KEY, JSON.stringify(times));
-  } catch {
-    // storage full or blocked: the times just aren't kept
-  }
-}
-
-export function expectedMs(s: EngineState): number {
-  const kind: Kind = isLiveSolve(s) ? 'live' : 'table';
-  const t = [...times[kind]].sort((a, b) => a - b);
-  return t.length ? t[t.length >> 1] : DEFAULTS[kind];
-}
-
 // --- moves ---------------------------------------------------------------------
 
 export async function bestMove(s: EngineState): Promise<Action> {
-  const t0 = performance.now();
   const r = await call({ kind: 'decide', view: wireView(s), settings: botSettings() });
   if (!r.ok) throw new BotError(r.error.kind, r.error.message);
-  record(r.live ? 'live' : 'table', performance.now() - t0);
   if (r.liveError) console.warn(`river solve failed, played from the table: ${r.liveError}`);
   return r.action!;
 }

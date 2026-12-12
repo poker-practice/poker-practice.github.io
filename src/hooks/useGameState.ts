@@ -9,6 +9,7 @@ import * as bots from "../bot/client";
 import { BotError } from "../bot/client";
 import { toGameState, fromBetAction } from "../engine/adapt";
 import { advance, AdvanceError } from "./advance";
+import { getSettings } from "../settings/store";
 import { isActiveTab } from "../tabLock";
 import type { Thinking } from "./advance";
 
@@ -80,6 +81,7 @@ export function useGameState(): {
           onState: (s) => current() && set(s),
           onThink: (t) => current() && setThinking(t),
           cancelled: () => !current(),
+          minThinkMs: () => getSettings().minThinkSeconds * 1000,
         });
       } catch (err) {
         if (!current()) return;

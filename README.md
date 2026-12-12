@@ -15,12 +15,17 @@ the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
   first chip that reaches a limit stops the bet there (all-in, or back to the
   minimum), and larger chips are dimmed.
 - **Bots' moves show as they come in**. A bot that takes a moment gets a
-  thinking bar under its seat (half empty at the time its moves usually take
-  on this device; it slows down so it never runs out). Each seat's tab
+  thinking bar under its seat (half empty after 5 seconds; it halves its speed
+  at every halfway point, so it never runs out). Each seat's tab
   (CALL / RAISE / FOLD ...) shows what that player did this street.
 - **No connection**: if the bots can't get their data, a red banner says why,
   with **Retry**. With [offline mode](#offline-mode) on, they don't need it.
-- **Settings** (the gear, top-right): offline mode, for now. Next to the gear,
+- **Minimum thinking time** (in Settings, 0 seconds unless you change it):
+  each bot takes at least that long to act, and the table holds for a second
+  before each new card and before a showdown, so you can follow the hand. Once
+  you fold, the rest plays at full speed.
+- **Settings** (the gear, top-right): offline mode and the bots' minimum
+  thinking time. Next to the gear,
   offline mode shows the download's progress, then a green circle once the
   data is saved.
 - **One tab at a time**: the tab you opened last plays. The one it took over
@@ -205,7 +210,7 @@ src/
                         and the error banner
     advance.ts          plays the bots' moves and streets to your next turn
   bot/                  the CFR bots (see How the bots work)
-    client.ts           the page's side: bestMove, timing, offline calls,
+    client.ts           the page's side: bestMove, offline calls,
                         shutdown (another tab took over)
     bot.worker.ts       the worker: engine, solver, data, offline download
     tree, replay, translate, table, live, engine
@@ -217,6 +222,7 @@ src/
     sections.ts         the Settings page's sections
     SettingsPage        the page (#settings), over the table
     OfflineSection      offline mode: the switch, progress, turning it off
+    BotsSection         the bots' minimum thinking time
     useOffline.tsx      offline mode's state (shared), wake lock, service worker
     eta.ts              the download's time left
   engine/
@@ -254,7 +260,6 @@ app; tests use a fake):
 await bestMove(state)   // state: EngineState (see engine/game.ts)
                         // -> an Action { type, amount? } for state.toAct
 isLiveSolve(state)      // the thinking bar shows at once
-expectedMs(state)       // paces the thinking bar
 warm(state)             // a street was dealt: prefetch
 ```
 

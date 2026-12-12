@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULTS, parse } from "./store";
+import { DEFAULTS, parse, toThinkSeconds } from "./store";
 
 describe("parse", () => {
   it("gives the defaults with nothing saved", () => {
@@ -19,6 +19,34 @@ describe("parse", () => {
     expect(parse("{not json")).toEqual(DEFAULTS);
     expect(parse("null")).toEqual(DEFAULTS);
     expect(parse(JSON.stringify({ showCards: "yes", other: 1 }))).toEqual(DEFAULTS);
+  });
+
+  it("has no minimum thinking time unless one is saved", () => {
+    expect(DEFAULTS.minThinkSeconds).toBe(0);
+    expect(parse(JSON.stringify({ showCards: true }))).toEqual({ showCards: true, minThinkSeconds: 0 });
+    expect(parse(JSON.stringify({ minThinkSeconds: 2.5 })).minThinkSeconds).toBe(2.5);
+  });
+
+  it("keeps a saved minimum thinking time within its limits", () => {
+    expect(parse('{"minThinkSeconds":-4}').minThinkSeconds).toBe(0);
+    expect(parse('{"minThinkSeconds":5000}').minThinkSeconds).toBe(999);
+    expect(parse('{"minThinkSeconds":1e999}').minThinkSeconds).toBe(0);
+    expect(parse('{"minThinkSeconds":"3"}').minThinkSeconds).toBe(0);
+  });
+});
+
+describe("toThinkSeconds", () => {
+  it("reads typed text", () => {
+    const cases: [string, number | null][] = [
+      ["3", 3], [" 3 ", 3], ["0.5", 0.5], ["0,5", 0.5], ["5.", 5], ["1000", 999], ["-1", 0],
+      ["", null], [" ", null], [".", null], ["abc", null], ["1,2,3", null],
+    ];
+    for (const [text, want] of cases) expect(toThinkSeconds(text), JSON.stringify(text)).toBe(want);
+  });
+
+  it("rounds to a hundredth", () => {
+    expect(toThinkSeconds(2.3 - 1)).toBe(1.3);
+    expect(toThinkSeconds(0.126)).toBe(0.13);
   });
 });
 
@@ -44,7 +72,7 @@ describe("settings store", () => {
     const stop = store.subscribe(heard);
     store.setSetting("showCards", false);
     expect(store.getSettings().showCards).toBe(false);
-    expect(JSON.parse(saved.get("settings")!)).toEqual({ showCards: false });
+    expect(JSON.parse(saved.get("settings")!)).toEqual({ ...DEFAULTS, showCards: false });
     expect(heard).toHaveBeenCalledTimes(1);
     stop();
     store.setSetting("showCards", true);

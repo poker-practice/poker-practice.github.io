@@ -9,17 +9,14 @@ export interface Bot {
   bestMove(s: EngineState): Promise<Action>;
   // The move is solved live: its thinking bar shows at once.
   isLiveSolve(s: EngineState): boolean;
-  // How long the move should take (ms): half the bar is left at this time.
-  expectedMs(s: EngineState): number;
   // A street was dealt: start fetching what the bots will need.
   warm(s: EngineState): void;
 }
 
-// The bot whose move is pending: its seat, the bar's pace (ms to half) and
-// an id per move (restarts the bar).
+// The bot whose move is pending: its seat and an id per move (restarts the
+// bar).
 export interface Thinking {
   seat: number;
-  ms: number;
   id: number;
 }
 
@@ -38,6 +35,10 @@ export class AdvanceError extends Error {
 // A table move that's still pending after this long gets the bar.
 export const BAR_DELAY_MS = 150;
 
+// With a minimum thinking time set, how long the last move of a street stays
+// up before the next card, or before the showdown.
+export const STREET_PAUSE_MS = 1000;
+
 export interface Hooks {
   // Every move and every dealt street.
   onState(s: EngineState): void;
@@ -45,17 +46,44 @@ export interface Hooks {
   onThink(t: Thinking | null): void;
   // Stop early (a newer run took over).
   cancelled(): boolean;
+  // The least time a bot takes to act (ms; 0: as soon as it has decided).
+  // Asked again while waiting, so a change applies to the bot that's up.
+  minThinkMs(): number;
 }
 
 let thinkId = 0;
+
+// Wait until `ms()` has passed since `since`. It looks again every 100 ms, so
+// a change of the setting or a newer run ends the wait.
+async function hold(since: number, ms: () => number, cancelled: () => boolean): Promise<void> {
+  for (;;) {
+    const left = since + ms() - performance.now();
+    if (left <= 0 || cancelled()) return;
+    await new Promise((r) => setTimeout(r, Math.min(left, 100)));
+  }
+}
+
+// The table keeps to the player's pace while they're in the hand (all-in
+// too); once they fold, the rest plays out at full speed.
+const humanIn = (s: EngineState) => s.players.some((p) => p.isHuman && p.status !== "folded");
+
+const playersIn = (s: EngineState) => s.players.filter((p) => p.status === "active" || p.status === "allin").length;
 
 // Run the engine forward until a human decision is required or the hand or
 // match ends. Bounded by a generous step cap purely as a runaway-loop
 // backstop.
 export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promise<EngineState> {
   let s = state;
+  const pauseMs = () => (hooks.minThinkMs() > 0 ? STREET_PAUSE_MS : 0);
   for (let step = 0; step < 10000 && !hooks.cancelled(); step++) {
     if (s.phase === "street-complete") {
+      // With no pause, go straight on: even an await that doesn't wait could
+      // draw a frame in between. (With everyone else folded, the last move
+      // stays up beside the result.)
+      if (pauseMs() > 0 && humanIn(s) && playersIn(s) > 1) {
+        await hold(performance.now(), pauseMs, hooks.cancelled);
+        if (hooks.cancelled()) break;
+      }
       s = advanceStreet(s);
       hooks.onState(s);
       if (s.phase === "betting") bot.warm(s);
@@ -64,22 +92,19 @@ export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promi
     if (s.phase === "betting") {
       const actor = s.players[s.toAct];
       if (actor && !actor.isHuman) {
-        const expected = bot.expectedMs(s);
-        const bar = (ms: number) => hooks.onThink({ seat: s.toAct, ms: Math.max(ms, 100), id: ++thinkId });
+        const since = performance.now();
         let timer: ReturnType<typeof setTimeout> | null = null;
         let shown = false;
-        if (bot.isLiveSolve(s)) {
+        const bar = () => {
           shown = true;
-          bar(expected);
-        } else {
-          timer = setTimeout(() => {
-            shown = true;
-            bar(expected - BAR_DELAY_MS);
-          }, BAR_DELAY_MS);
-        }
+          hooks.onThink({ seat: s.toAct, id: ++thinkId });
+        };
+        if (bot.isLiveSolve(s)) bar();
+        else timer = setTimeout(bar, BAR_DELAY_MS);
         let action: Action;
         try {
           action = await bot.bestMove(s);
+          if (hooks.minThinkMs() > 0 && humanIn(s)) await hold(since, hooks.minThinkMs, hooks.cancelled);
         } catch (err) {
           throw new AdvanceError(err instanceof Error ? err.message : String(err), s, err);
         } finally {

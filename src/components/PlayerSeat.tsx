@@ -9,9 +9,11 @@ import "./PlayerSeat.css";
 
 // The drain halves its speed each time it reaches halfway to empty: it takes
 // as long to go from 1 to 1/2 as from 1/2 to 1/4, and so on, so it never runs
-// out on its own. Half is left at the expected time, i.e. each halving takes
-// that long. The keyframes stop after THINK_HALVINGS halvings, far below a
-// pixel.
+// out on its own. Each halving takes THINK_HALF_MS, on every street and
+// whatever the bot, the device or the minimum thinking time. The keyframes
+// stop after THINK_HALVINGS halvings, far below a pixel but above zero, and
+// the last one holds.
+const THINK_HALF_MS = 5000;
 const THINK_HALVINGS = 40;
 const THINK_DRAIN: Keyframe[] = Array.from({ length: THINK_HALVINGS + 1 }, (_, k) => ({
   transform: `scaleX(${2 ** -k})`,
@@ -23,12 +25,12 @@ function ThinkBar({ thinking, name }: { thinking: Thinking; name: string }) {
   const fill = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const a = fill.current?.animate(THINK_DRAIN, {
-      duration: thinking.ms * THINK_HALVINGS,
+      duration: THINK_HALF_MS * THINK_HALVINGS,
       easing: "linear",
       fill: "forwards",
     });
     return () => a?.cancel();
-  }, [thinking.id, thinking.ms]);
+  }, [thinking.id]);
   return (
     <div className="seat-think" role="progressbar" aria-label={`${name} is thinking`}>
       <div ref={fill} key={thinking.id} className="seat-think-fill" />

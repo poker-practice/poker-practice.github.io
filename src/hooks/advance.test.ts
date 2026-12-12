@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyAction, createTable, legalActions, startHand, type Action, type EngineState } from '../engine/game';
-import { advance, AdvanceError, BAR_DELAY_MS, type Bot, type Thinking } from './advance';
+import { advance, AdvanceError, BAR_DELAY_MS, STREET_PAUSE_MS, type Bot, type Thinking } from './advance';
 
 // A bot that checks or calls, after `delay` ms (or fails on the n-th move).
 function fakeBot(opts: { delay?: number; live?: boolean; failAt?: number } = {}): Bot & { moves: number } {
@@ -14,17 +14,42 @@ function fakeBot(opts: { delay?: number; live?: boolean; failAt?: number } = {})
       return { type: legal.actions.includes('check') ? 'check' : 'call' };
     },
     isLiveSolve: () => opts.live ?? false,
-    expectedMs: () => 1000,
     warm: vi.fn(),
   };
   return bot;
 }
 
-function run(bot: Bot, start = startHand(createTable())) {
+// `pace` can be changed while it runs: the minimum thinking time (ms), and
+// whether a newer run took over.
+function run(bot: Bot, start = startHand(createTable()), pace = { min: 0, cancelled: false }) {
   const states: EngineState[] = [];
+  const times: number[] = []; // when each state came, from the start
   const thinks: (Thinking | null)[] = [];
-  const done = advance(start, bot, { onState: (s) => states.push(s), onThink: (t) => thinks.push(t), cancelled: () => false });
-  return { done, states, thinks };
+  const t0 = performance.now();
+  const done = advance(start, bot, {
+    onState: (s) => {
+      states.push(s);
+      times.push(Math.round(performance.now() - t0));
+    },
+    onThink: (t) => thinks.push(t),
+    cancelled: () => pace.cancelled,
+    minThinkMs: () => pace.min,
+  });
+  return { done, states, times, thinks, pace };
+}
+
+// The human up preflop, the bots before them having called.
+async function toHuman(): Promise<EngineState> {
+  const r = run(fakeBot());
+  await vi.runAllTimersAsync();
+  return r.done;
+}
+
+// The preflop betting just closed, everyone having called: the flop is next.
+async function toFlop(): Promise<EngineState> {
+  let s = await toHuman();
+  while (s.phase === 'betting') s = applyAction(s, { type: legalActions(s)!.canCheck ? 'check' : 'call' });
+  return s;
 }
 
 describe('advance', () => {
@@ -49,7 +74,7 @@ describe('advance', () => {
     await vi.advanceTimersByTimeAsync(BAR_DELAY_MS - 1);
     expect(slow.thinks).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
-    expect(slow.thinks[0]?.ms).toBe(1000 - BAR_DELAY_MS);
+    expect(slow.thinks.length).toBe(1);
     await vi.runAllTimersAsync();
     await slow.done;
     // Each bar goes away when its move arrives.
@@ -57,7 +82,7 @@ describe('advance', () => {
 
     const live = run(fakeBot({ delay: 400, live: true }));
     await vi.advanceTimersByTimeAsync(0);
-    expect(live.thinks[0]?.ms).toBe(1000);
+    expect(live.thinks.length).toBe(1);
     await vi.runAllTimersAsync();
     await live.done;
   });
@@ -86,5 +111,124 @@ describe('advance', () => {
     await vi.runAllTimersAsync();
     await after.done;
     expect(bot.warm).toHaveBeenCalled();
+  });
+});
+
+describe('the minimum thinking time', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+  const pace = (min: number) => ({ min, cancelled: false });
+
+  it('holds a quick move until the minimum, with the bar up meanwhile', async () => {
+    const r = run(fakeBot({ delay: 5 }), undefined, pace(3000));
+    await vi.advanceTimersByTimeAsync(BAR_DELAY_MS);
+    expect(r.thinks.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(3000 - BAR_DELAY_MS - 1);
+    expect(r.states).toEqual([]);
+    expect(r.thinks.length).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(r.states.length).toBe(1);
+    expect(r.thinks).toEqual([expect.anything(), null]);
+    await vi.runAllTimersAsync();
+    await r.done;
+    // Every bot takes it, from when its turn starts.
+    expect(r.times).toEqual(r.times.map((_, i) => 3000 * (i + 1)));
+  });
+
+  it("doesn't hold a move that took longer", async () => {
+    const r = run(fakeBot({ delay: 800 }), undefined, pace(500));
+    await vi.runAllTimersAsync();
+    await r.done;
+    expect(r.times).toEqual(r.times.map((_, i) => 800 * (i + 1)));
+  });
+
+  it('reports a failed move at once', async () => {
+    const r = run(fakeBot({ failAt: 1 }), undefined, pace(3000));
+    const caught = r.done.catch((e) => e);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(await caught).toBeInstanceOf(AdvanceError);
+  });
+
+  it('keeps the last move of a street up before the next card', async () => {
+    const start = applyAction(await toHuman(), { type: 'call' });
+    const r = run(fakeBot(), start, pace(2000));
+    await vi.runAllTimersAsync();
+    await r.done;
+    const flop = r.states.findIndex((s) => s.community.length === 3);
+    expect(r.states[flop - 1].phase).toBe('street-complete');
+    expect(r.states[flop - 1].players.some((p) => !p.isHuman && p.lastAction)).toBe(true);
+    expect(r.times[flop] - r.times[flop - 1]).toBe(STREET_PAUSE_MS);
+    expect(r.times[flop + 1] - r.times[flop]).toBe(2000);
+  });
+
+  it('deals an all-in one street at a time, then the result', async () => {
+    // All-in, and everyone calls for it all.
+    const start = applyAction(await toHuman(), { type: 'allin' });
+    const r = run(fakeBot(), start, pace(2000));
+    await vi.runAllTimersAsync();
+    await r.done;
+    const called = r.states.findIndex((s) => s.phase === 'street-complete');
+    const after = r.states.slice(called);
+    expect(after.map((s) => s.community.length)).toEqual([0, 3, 4, 5, 5]);
+    expect(after.at(-1)!.results).toBeTruthy();
+    const t = r.times.slice(called);
+    expect(t.slice(1).map((x, i) => x - t[i])).toEqual([1000, 1000, 1000, 1000]);
+  });
+
+  it('shows the result at once when everyone else folds', async () => {
+    const start = applyAction(await toHuman(), { type: 'allin' });
+    const bot: Bot = { ...fakeBot(), bestMove: async () => ({ type: 'fold' }) };
+    const r = run(bot, start, pace(2000));
+    await vi.runAllTimersAsync();
+    await r.done;
+    expect(r.states.at(-1)!.results!.reveal).toBe(false);
+    expect(r.times.at(-1)).toBe(r.times.at(-2));
+  });
+
+  it("doesn't wait or pause once the human folds", async () => {
+    const start = applyAction(await toHuman(), { type: 'fold' });
+    const r = run(fakeBot(), start, pace(3000));
+    await vi.runAllTimersAsync();
+    const end = await r.done;
+    expect(end.results).toBeTruthy();
+    expect(r.times.at(-1)).toBe(0);
+    expect(r.thinks).toEqual([]);
+  });
+
+  it('lets a waiting bot go when the setting is lowered', async () => {
+    const r = run(fakeBot(), undefined, pace(300_000));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(r.states).toEqual([]);
+    r.pace.min = 0;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(r.states.length).toBeGreaterThan(0);
+  });
+
+  it('plays and warms nothing after a newer run took over', async () => {
+    const waiting = run(fakeBot(), undefined, pace(3000));
+    await vi.advanceTimersByTimeAsync(1000);
+    waiting.pace.cancelled = true;
+    await vi.runAllTimersAsync();
+    await waiting.done;
+    expect(waiting.states).toEqual([]);
+
+    // In the pause before a card.
+    const s = await toFlop();
+    const bot = fakeBot();
+    const paused = run(bot, s, pace(3000));
+    await vi.advanceTimersByTimeAsync(500);
+    paused.pace.cancelled = true;
+    await vi.runAllTimersAsync();
+    await paused.done;
+    expect(paused.states).toEqual([]);
+    expect(bot.warm).not.toHaveBeenCalled();
+  });
+
+  it('at 0, deals the next street in the same step', async () => {
+    const s = await toFlop();
+    const r = run(fakeBot(), s);
+    expect(r.states[0]?.community.length).toBe(3);
+    await vi.runAllTimersAsync();
+    await r.done;
   });
 });

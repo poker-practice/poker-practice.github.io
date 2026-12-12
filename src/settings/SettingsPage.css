@@ -119,6 +119,55 @@
   cursor: default;
 }
 
+/* A number with − and + beside it. */
+.stepper {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.stepper .dialog-button {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  font-size: 20px;
+}
+
+.stepper-value {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid #424857;
+  background: #10131a;
+  cursor: text;
+}
+
+.stepper-value:focus-within {
+  border-color: #2a86f0;
+}
+
+/* The row's 18px: iOS zooms in on a field under 16px. Its text can be
+   selected, unlike the rest of the app's (App.css). */
+.stepper-value input {
+  width: 44px;
+  border: none;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: right;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.stepper-value input::placeholder {
+  color: #7d8696;
+  opacity: 1;
+}
+
 .progress-bar {
   height: 6px;
   margin-top: 10px;
