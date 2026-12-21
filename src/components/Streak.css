@@ -1,0 +1,99 @@
+/* The daily streak (Streak.tsx), at the bottom left of the stage. Wide: under
+   Amy's seat, below the rail. Phone: left of the chip rows, above Fold
+   (anchored to the stage's bottom, which stretches with the screen). The
+   engine-error banner (z-index 11) goes over it. */
+.streak {
+  position: absolute;
+  left: 120px;
+  bottom: 52px;
+  width: 80px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  pointer-events: none;
+}
+
+.streak-count {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #f2f5f9;
+}
+
+.streak--grey .streak-count {
+  color: #aab2bf;
+}
+
+.streak--paused .streak-count {
+  color: #9fd2ff;
+}
+
+.stage--portrait .streak {
+  left: 20px;
+  bottom: 166px;
+  width: 88px;
+}
+
+.stage--portrait .streak-count {
+  font-size: 32px;
+}
+
+/* The pop-up after the day's first hand, beside the flame. */
+.streak-popup-area {
+  position: absolute;
+  left: 208px;
+  bottom: 62px;
+  pointer-events: none;
+}
+
+.streak-popup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 18px 8px 12px;
+  border-radius: 999px;
+  background: rgba(20, 24, 31, 0.94);
+  border: 1px solid #3c424e;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 700;
+  white-space: nowrap;
+  animation-name: streak-popup;
+  animation-timing-function: ease;
+  animation-fill-mode: both;
+}
+
+.stage--portrait .streak-popup-area {
+  left: 120px;
+  bottom: 180px;
+}
+
+.stage--portrait .streak-popup {
+  gap: 12px;
+  padding: 12px 28px 12px 18px;
+  font-size: 32px;
+}
+
+/* In, stay, then out at the end of its time (Streak.tsx sets the length). */
+@keyframes streak-popup {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+  8%,
+  88% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .streak-popup {
+    animation: none;
+  }
+}

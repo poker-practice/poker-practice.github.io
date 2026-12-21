@@ -11,6 +11,8 @@ import ActionPanel from "./ActionPanel";
 import HandResult from "./HandResult";
 import DebugPanel from "./DebugPanel";
 import SettingsCorner from "./SettingsCorner";
+import Streak from "./Streak";
+import { dismissPopup } from "../streak/store";
 import { LANDSCAPE, PORTRAIT } from "./layout";
 import type { Layout } from "./layout";
 import { LayoutContext } from "./LayoutContext";
@@ -157,6 +159,9 @@ export default function GameTable({
               )}
             </PokerTable>
 
+            {/* On a phone the error banner takes the bottom of the screen. */}
+            <Streak covered={!!engineError && layout.kind === "portrait"} />
+
             {engineError && (
               <div className="engine-error" role="alert">
                 <span>The bots can't move: {engineError}</span>
@@ -173,9 +178,15 @@ export default function GameTable({
                 minRaiseAmount={gameState.minRaiseAmount}
                 maxRaiseAmount={gameState.maxRaiseAmount}
                 onAction={onAction}
-                onDeal={onDeal}
+                onDeal={() => {
+                  dismissPopup();
+                  onDeal();
+                }}
                 gameOver={gameOver}
-                onNewGame={onNewGame}
+                onNewGame={() => {
+                  dismissPopup();
+                  onNewGame();
+                }}
                 isProcessingBots={isProcessingBots}
               />
             </div>

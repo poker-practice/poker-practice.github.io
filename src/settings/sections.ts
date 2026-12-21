@@ -4,6 +4,7 @@
 import type { ComponentType } from "react";
 import BotsSection from "./BotsSection";
 import OfflineSection from "./OfflineSection";
+import StreakSection from "./StreakSection";
 
 export interface Section {
   id: string;
@@ -14,4 +15,5 @@ export interface Section {
 export const SECTIONS: Section[] = [
   { id: "offline", title: "Offline", Component: OfflineSection },
   { id: "bots", title: "Bots", Component: BotsSection },
+  { id: "streak", title: "Streak", Component: StreakSection },
 ];

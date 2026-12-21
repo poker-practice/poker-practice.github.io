@@ -45,3 +45,66 @@ export function ProgressRing({ fraction, kind }: { fraction: number; kind: "down
     </svg>
   );
 }
+
+// The daily streak's flames (our own drawing): one per step (streak.ts,
+// STEPS): outer and middle colors, plus the sparks' color from 365 days.
+const FLAMES: [string, string, string?][] = [
+  ["#e9b322", "#f8d35a"],
+  ["#f08c1c", "#fbb549"],
+  ["#ec6a24", "#f99a48"],
+  ["#e2492e", "#f47e52"],
+  ["#d12f3c", "#ef6162"],
+  ["#bd1f5d", "#e55286"],
+  ["#b41f93", "#de57bd"],
+  ["#7f34c9", "#a96be6"],
+  ["#0f9a8c", "#3cc6b2", "#f8d35a"],
+  ["#17975a", "#4cc77f", "#f8d35a"],
+  ["#4048c9", "#7b82ee", "#ff9ad5"],
+  ["#6a2fd0", "#9d68f0", "#ffb35c"],
+  ["#a3123f", "#f2a22c", "#f8d35a"],
+  ["#5b2bb5", "#e3508f", "#ffd86b"],
+  ["#0f8f9e", "#8b5be8", "#7ef0dc"],
+  ["#d18a12", "#f6c945", "#fff3b8"],
+];
+const GREY: [string, string, string?] = ["#4f5765", "#6f7887"];
+const PAUSED: [string, string, string?] = ["#2b86d1", "#5db3ee"];
+
+/** A streak flame: lit at its step, grey (not played yet today) or paused
+ *  (blue, with pause bars). Sparks and side flames from 365 days, a gold
+ *  edge at 1,000. */
+export function StreakFlameIcon({ step, state, size }: { step: number; state: "lit" | "grey" | "paused"; size: number }) {
+  const [outer, middle, spark] = state === "lit" ? FLAMES[Math.max(0, Math.min(15, step))] : state === "grey" ? GREY : PAUSED;
+  const grand = state === "lit" && spark !== undefined;
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true">
+      {grand && (
+        <>
+          <path d="M15 37C9 33 8 25 11 18C13 26 16 29 20 30Z" fill={outer} />
+          <path d="M49 35C55 31 56 23 53 16C51 24 48 27 44 28Z" fill={outer} />
+          <circle cx="9" cy="12" r="1.7" fill={spark} />
+          <circle cx="56" cy="9" r="1.4" fill={spark} />
+          <circle cx="6" cy="27" r="1.1" fill={spark} />
+          <circle cx="59" cy="24" r="1.2" fill={spark} />
+        </>
+      )}
+      <path
+        d="M32 3C35 12 48 19 49 36C50 50 42 61 32 61C22 61 14 51 15 37C16 28 21 22 25 17C25 23 27 27 30 28C28 19 29 10 32 3Z"
+        fill={outer}
+        {...(state === "lit" && step >= 15 ? { stroke: "#f6c945", strokeWidth: 2.4, strokeLinejoin: "round" as const } : {})}
+      />
+      <path d="M33 20C36 27 43 32 43 43C43 52 38 57 32 57C26 57 21 52 21 44C21 38 24 34 27 31C27 36 29 39 31 40C30 34 31 26 33 20Z" fill={middle} />
+      {state === "paused" ? (
+        <>
+          <rect x="26.5" y="40" width="4" height="12" rx="1.2" fill="#fff" />
+          <rect x="33.5" y="40" width="4" height="12" rx="1.2" fill="#fff" />
+        </>
+      ) : (
+        <path
+          d="M32 40C35.5 43.5 39 46 39 49.5C39 52.4 36.4 53.6 34.3 52.4C34.7 54.2 35.6 55.5 37 56.2H27C28.4 55.5 29.3 54.2 29.7 52.4C27.6 53.6 25 52.4 25 49.5C25 46 28.5 43.5 32 40Z"
+          fill="#fff"
+          opacity={state === "grey" ? 0.85 : 1}
+        />
+      )}
+    </svg>
+  );
+}

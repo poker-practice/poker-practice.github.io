@@ -11,6 +11,8 @@ import { toGameState, fromBetAction } from "../engine/adapt";
 import { advance, AdvanceError } from "./advance";
 import { getSettings } from "../settings/store";
 import { isActiveTab } from "../tabLock";
+import { finishesHand } from "../streak/streak";
+import { countFinishedHand } from "../streak/store";
 import type { Thinking } from "./advance";
 
 export type { Thinking };
@@ -52,10 +54,15 @@ export function useGameState(): {
   const generation = useRef(0);
 
   const set = useCallback((s: EngineState) => {
+    const prev = engineRef.current;
     engineRef.current = s;
     setEngine(s);
-    // Only the tab that's playing keeps the match (src/tabLock.ts).
-    if (isActiveTab()) saveTable(s);
+    // Only the tab that's playing keeps the match (src/tabLock.ts) and counts
+    // a finished hand toward the daily streak.
+    if (isActiveTab()) {
+      saveTable(s);
+      if (finishesHand(prev.phase, s.phase)) countFinishedHand();
+    }
   }, []);
 
   // The table goes away (another tab took over): a bot run still going is

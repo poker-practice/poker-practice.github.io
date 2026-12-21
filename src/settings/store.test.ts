@@ -23,7 +23,7 @@ describe("parse", () => {
 
   it("has no minimum thinking time unless one is saved", () => {
     expect(DEFAULTS.minThinkSeconds).toBe(0);
-    expect(parse(JSON.stringify({ showCards: true }))).toEqual({ showCards: true, minThinkSeconds: 0 });
+    expect(parse(JSON.stringify({ showCards: true }))).toEqual({ ...DEFAULTS, showCards: true, minThinkSeconds: 0 });
     expect(parse(JSON.stringify({ minThinkSeconds: 2.5 })).minThinkSeconds).toBe(2.5);
   });
 
@@ -32,6 +32,14 @@ describe("parse", () => {
     expect(parse('{"minThinkSeconds":5000}').minThinkSeconds).toBe(999);
     expect(parse('{"minThinkSeconds":1e999}').minThinkSeconds).toBe(0);
     expect(parse('{"minThinkSeconds":"3"}').minThinkSeconds).toBe(0);
+  });
+});
+
+describe("showStreak", () => {
+  it("is on unless turned off", () => {
+    expect(DEFAULTS.showStreak).toBe(true);
+    expect(parse(JSON.stringify({ showStreak: false })).showStreak).toBe(false);
+    expect(parse(JSON.stringify({ showStreak: "no" })).showStreak).toBe(true);
   });
 });
 
