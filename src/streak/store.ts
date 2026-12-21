@@ -1,9 +1,9 @@
 // The daily streak kept between visits: localStorage key `streak`, one JSON
 // record {count, last} (src/streak/streak.ts has the rules). Each device and
 // browser keeps its own. Also what the table shows after the day's first
-// hand, the flame and its "N Day Streak!" message, which lives only in this
-// page.
-import { dayKey, recordHand, toRecord } from "./streak";
+// hand (from the third day), the flame and its "N Day Streak!" message, which
+// lives only in this page.
+import { dayKey, recordHand, SHOW_FROM, toRecord } from "./streak";
 import type { StreakRecord } from "./streak";
 
 const KEY = "streak";
@@ -51,7 +51,8 @@ export function getCelebration(): Celebration | null {
 }
 
 /** A hand was finished (by the tab that's playing). Counts the day if it's
- *  the day's first hand, and then brings up the flame and message. */
+ *  the day's first hand, and then, from SHOW_FROM days, brings up the flame
+ *  and message. */
 export function countFinishedHand(now: Date = new Date()): void {
   // Another tab may have played since this one read the record.
   record = load();
@@ -63,7 +64,7 @@ export function countFinishedHand(now: Date = new Date()): void {
   } catch {
     // storage full or blocked: the streak holds for this page
   }
-  if (firstToday) celebration = { count: next.count, message: true };
+  if (firstToday && next.count >= SHOW_FROM) celebration = { count: next.count, message: true };
   changed();
 }
 

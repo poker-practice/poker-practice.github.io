@@ -46,7 +46,7 @@ export default function StreakSection() {
         />
       </div>
       <p id="show-streak-note" className="setting-note">
-        After your first hand each day, the table shows your streak for a few seconds. Off, it doesn't, and the streak still counts.
+        From day 3 of a streak, the table shows it for a few seconds after your first hand each day. Off, it doesn't, and the streak still counts.
       </p>
       <p className="setting-note">
         Finish a hand each day to keep your streak going; up to two missed days in a row are forgiven. It's kept in this browser on this device.

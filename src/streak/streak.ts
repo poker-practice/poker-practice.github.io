@@ -25,6 +25,11 @@ export type StreakState = "lit" | "grey" | "paused" | "none";
 /** The days the flame changes, as on Chess.com: step i from STEPS[i] days. */
 export const STEPS = [1, 7, 14, 30, 50, 100, 200, 300, 365, 400, 500, 600, 700, 800, 900, 1000] as const;
 
+/** The table shows the streak (the flame and "N Day Streak!", after the
+ *  day's first hand) from this many days on; a streak of 1 or 2 days is
+ *  nothing to show yet. Settings shows it from the first day. */
+export const SHOW_FROM = 3;
+
 /** Missed days forgiven in a row. */
 export const FORGIVEN_DAYS = 2;
 

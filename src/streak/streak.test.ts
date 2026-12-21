@@ -153,24 +153,43 @@ describe("streak store", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("counts the day's first hand, saves it and brings the flame and message once", async () => {
+  it("counts the day's first hand and saves it, with no flame or message on days 1 and 2", async () => {
+    const store = await import("./store");
+    expect(store.getRecord()).toBeNull();
+    store.countFinishedHand(new Date(2026, 11, 20, 9));
+    expect(JSON.parse(saved.get("streak")!)).toEqual(rec(1, "2026-12-20"));
+    expect(store.getCelebration()).toBeNull();
+    store.countFinishedHand(new Date(2026, 11, 21, 9));
+    expect(store.getRecord()).toEqual(rec(2, "2026-12-21"));
+    expect(store.getCelebration()).toBeNull();
+  });
+
+  it("brings the flame and message from day 3, once a day", async () => {
+    saved.set("streak", JSON.stringify(rec(2, "2026-12-20")));
     const store = await import("./store");
     const heard = vi.fn();
     store.subscribe(heard);
-    expect(store.getRecord()).toBeNull();
     store.countFinishedHand(new Date(2026, 11, 21, 9));
-    expect(JSON.parse(saved.get("streak")!)).toEqual(rec(1, "2026-12-21"));
-    expect(store.getCelebration()).toEqual({ count: 1, message: true });
+    expect(store.getRecord()).toEqual(rec(3, "2026-12-21"));
+    expect(store.getCelebration()).toEqual({ count: 3, message: true });
     store.dismissMessage();
-    expect(store.getCelebration()).toEqual({ count: 1, message: false });
+    expect(store.getCelebration()).toEqual({ count: 3, message: false });
     store.endCelebration();
     expect(store.getCelebration()).toBeNull();
     store.countFinishedHand(new Date(2026, 11, 21, 23, 59));
     expect(store.getCelebration()).toBeNull();
     store.countFinishedHand(new Date(2026, 11, 22, 0, 1));
-    expect(store.getRecord()).toEqual(rec(2, "2026-12-22"));
-    expect(store.getCelebration()).toEqual({ count: 2, message: true });
+    expect(store.getRecord()).toEqual(rec(4, "2026-12-22"));
+    expect(store.getCelebration()).toEqual({ count: 4, message: true });
     expect(heard).toHaveBeenCalledTimes(4);
+  });
+
+  it("shows nothing when a broken streak starts again at 1", async () => {
+    saved.set("streak", JSON.stringify(rec(40, "2026-12-10")));
+    const store = await import("./store");
+    store.countFinishedHand(new Date(2026, 11, 21, 9));
+    expect(store.getRecord()).toEqual(rec(1, "2026-12-21"));
+    expect(store.getCelebration()).toBeNull();
   });
 
   it("reads a saved streak and ignores a damaged one", async () => {

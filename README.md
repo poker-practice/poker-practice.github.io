@@ -250,8 +250,8 @@ src/
     ActionPanel         chip bet sizing + action buttons
     DebugPanel          the Show cards toggle
     SettingsCorner      the gear and offline mode's indicator (top-right)
-    Streak              after the day's first hand: the streak's flame
-                        (bottom-left) and "N Day Streak!", for a few seconds
+    Streak              after the day's first hand, from day 3: the streak's
+                        flame (bottom-left) and "N Day Streak!", a few seconds
     OtherTab            "Poker is open in another tab", Play here
     ConfirmDialog, icons
     Card, CommunityCards, PotDisplay, ChipStack, DealerButton,
