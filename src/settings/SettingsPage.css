@@ -185,3 +185,16 @@
 .progress-bar.paused > div {
   background: #7d8696;
 }
+
+/* The streak's length, with its flame (StreakSection). */
+.streak-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A second row in a section, after a note. */
+.setting-note + .setting-row {
+  margin-top: 18px;
+}

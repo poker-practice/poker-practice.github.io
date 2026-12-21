@@ -43,24 +43,24 @@ describe("toRecord", () => {
 describe("streakView", () => {
   const r = rec(8, "2026-12-21");
   it("shows nothing with no streak", () => {
-    expect(streakView(null, "2026-12-21")).toEqual({ state: "none", count: 0 });
+    expect(streakView(null, "2026-12-21")).toEqual({ state: "none", count: 0, missed: 0 });
   });
   it("is lit the day played", () => {
-    expect(streakView(r, "2026-12-21")).toEqual({ state: "lit", count: 8 });
+    expect(streakView(r, "2026-12-21")).toEqual({ state: "lit", count: 8, missed: 0 });
   });
   it("is grey the next day, until a hand", () => {
-    expect(streakView(r, "2026-12-22")).toEqual({ state: "grey", count: 8 });
+    expect(streakView(r, "2026-12-22")).toEqual({ state: "grey", count: 8, missed: 0 });
   });
   it("is paused after one or two missed days", () => {
-    expect(streakView(r, "2026-12-23")).toEqual({ state: "paused", count: 8 });
-    expect(streakView(r, "2026-12-24")).toEqual({ state: "paused", count: 8 });
+    expect(streakView(r, "2026-12-23")).toEqual({ state: "paused", count: 8, missed: 1 });
+    expect(streakView(r, "2026-12-24")).toEqual({ state: "paused", count: 8, missed: 2 });
   });
   it("is gone once the third missed day ends", () => {
-    expect(streakView(r, "2026-12-25")).toEqual({ state: "none", count: 0 });
-    expect(streakView(r, "2027-06-01")).toEqual({ state: "none", count: 0 });
+    expect(streakView(r, "2026-12-25")).toEqual({ state: "none", count: 0, missed: 0 });
+    expect(streakView(r, "2027-06-01")).toEqual({ state: "none", count: 0, missed: 0 });
   });
   it("counts a last day after today (the clock set back) as today", () => {
-    expect(streakView(r, "2026-12-19")).toEqual({ state: "lit", count: 8 });
+    expect(streakView(r, "2026-12-19")).toEqual({ state: "lit", count: 8, missed: 0 });
   });
 });
 
@@ -153,22 +153,24 @@ describe("streak store", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  it("counts the day's first hand, saves it and brings the pop-up once", async () => {
+  it("counts the day's first hand, saves it and brings the flame and message once", async () => {
     const store = await import("./store");
     const heard = vi.fn();
     store.subscribe(heard);
     expect(store.getRecord()).toBeNull();
     store.countFinishedHand(new Date(2026, 11, 21, 9));
     expect(JSON.parse(saved.get("streak")!)).toEqual(rec(1, "2026-12-21"));
-    expect(store.getPopup()).toBe(1);
-    store.dismissPopup();
-    expect(store.getPopup()).toBeNull();
+    expect(store.getCelebration()).toEqual({ count: 1, message: true });
+    store.dismissMessage();
+    expect(store.getCelebration()).toEqual({ count: 1, message: false });
+    store.endCelebration();
+    expect(store.getCelebration()).toBeNull();
     store.countFinishedHand(new Date(2026, 11, 21, 23, 59));
-    expect(store.getPopup()).toBeNull();
+    expect(store.getCelebration()).toBeNull();
     store.countFinishedHand(new Date(2026, 11, 22, 0, 1));
     expect(store.getRecord()).toEqual(rec(2, "2026-12-22"));
-    expect(store.getPopup()).toBe(2);
-    expect(heard).toHaveBeenCalledTimes(3);
+    expect(store.getCelebration()).toEqual({ count: 2, message: true });
+    expect(heard).toHaveBeenCalledTimes(4);
   });
 
   it("reads a saved streak and ignores a damaged one", async () => {
@@ -187,6 +189,6 @@ describe("streak store", () => {
     saved.set("streak", JSON.stringify(rec(5, "2026-12-21")));
     store.countFinishedHand(new Date(2026, 11, 21, 12));
     expect(store.getRecord()).toEqual(rec(5, "2026-12-21"));
-    expect(store.getPopup()).toBeNull();
+    expect(store.getCelebration()).toBeNull();
   });
 });

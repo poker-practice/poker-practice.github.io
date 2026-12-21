@@ -12,7 +12,7 @@ import HandResult from "./HandResult";
 import DebugPanel from "./DebugPanel";
 import SettingsCorner from "./SettingsCorner";
 import Streak from "./Streak";
-import { dismissPopup } from "../streak/store";
+import { dismissMessage } from "../streak/store";
 import { LANDSCAPE, PORTRAIT } from "./layout";
 import type { Layout } from "./layout";
 import { LayoutContext } from "./LayoutContext";
@@ -179,12 +179,12 @@ export default function GameTable({
                 maxRaiseAmount={gameState.maxRaiseAmount}
                 onAction={onAction}
                 onDeal={() => {
-                  dismissPopup();
+                  dismissMessage();
                   onDeal();
                 }}
                 gameOver={gameOver}
                 onNewGame={() => {
-                  dismissPopup();
+                  dismissMessage();
                   onNewGame();
                 }}
                 isProcessingBots={isProcessingBots}

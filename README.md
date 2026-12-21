@@ -223,7 +223,7 @@ src/
     SettingsPage        the page (#settings), over the table
     OfflineSection      offline mode: the switch, progress, turning it off
     BotsSection         the bots' minimum thinking time
-    StreakSection       Show streak
+    StreakSection       your streak and where it stands; Show streak
     useOffline.tsx      offline mode's state (shared), wake lock, service worker
     eta.ts              the download's time left
   streak/
@@ -231,7 +231,8 @@ src/
                         day, two missed days are forgiven, the 16 flames
     store.ts            the streak saved in localStorage (`streak`:
                         {count, last}), one per device and browser
-    useStreak.ts        the flame today, changing at local midnight
+    useStreak.ts        the streak today (changing at local midnight), and
+                        the flame and message after the day's first hand
   engine/
     cards.ts            52-card deck, shuffle, card formatting
     evaluator.ts        best-5-of-7 hand ranking + comparison
@@ -249,7 +250,8 @@ src/
     ActionPanel         chip bet sizing + action buttons
     DebugPanel          the Show cards toggle
     SettingsCorner      the gear and offline mode's indicator (top-right)
-    Streak              the daily streak's flame (bottom-left) and pop-up
+    Streak              after the day's first hand: the streak's flame
+                        (bottom-left) and "N Day Streak!", for a few seconds
     OtherTab            "Poker is open in another tab", Play here
     ConfirmDialog, icons
     Card, CommunityCards, PotDisplay, ChipStack, DealerButton,

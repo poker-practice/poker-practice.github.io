@@ -1,16 +1,17 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { dayKey, flameStep, streakView } from "./streak";
 import type { StreakState } from "./streak";
-import { getPopup, getRecord, subscribe } from "./store";
+import { getCelebration, getRecord, subscribe } from "./store";
+import type { Celebration } from "./store";
 
 export interface Streak {
   state: StreakState;
   /** Days played; 0 with no streak. */
   count: number;
+  /** Days missed since the last day played: 1 or 2 while paused, else 0. */
+  missed: number;
   /** Which flame: 0 to 15 (streak.ts, STEPS). */
   step: number;
-  /** The streak the pop-up shows, or null when there's none up. */
-  popup: number | null;
 }
 
 /** Today's local day, changing at midnight. Phones pause timers in the
@@ -38,11 +39,15 @@ function useToday(): string {
   return today;
 }
 
-/** The streak as the flame shows it today. */
+/** The streak as it stands today (Settings shows it). */
 export function useStreak(): Streak {
   const record = useSyncExternalStore(subscribe, getRecord);
-  const popup = useSyncExternalStore(subscribe, getPopup);
   const today = useToday();
-  const { state, count } = streakView(record, today);
-  return { state, count, step: flameStep(count), popup };
+  const view = streakView(record, today);
+  return { ...view, step: flameStep(view.count) };
+}
+
+/** The flame and message on the table after the day's first hand. */
+export function useCelebration(): Celebration | null {
+  return useSyncExternalStore(subscribe, getCelebration);
 }

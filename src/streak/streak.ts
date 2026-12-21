@@ -14,7 +14,8 @@ export interface StreakRecord {
   last: string;
 }
 
-/** How the flame looks on a day:
+/** The streak on a day (Settings shows it; the flame by the table is lit,
+ *  just after the day's first hand):
  *  - lit: a hand was finished today;
  *  - grey: not yet today, but yesterday;
  *  - paused: one or two days missed, so the streak is waiting on today;
@@ -60,15 +61,16 @@ export function toRecord(value: unknown): StreakRecord | null {
   return { count: count!, last };
 }
 
-/** The flame on `today` (a day key): its state and number. */
-export function streakView(record: StreakRecord | null, today: string): { state: StreakState; count: number } {
-  if (!record) return { state: "none", count: 0 };
+/** The streak on `today` (a day key): its state, number, and the days
+ *  missed since the last day played (1 or 2 when paused, else 0). */
+export function streakView(record: StreakRecord | null, today: string): { state: StreakState; count: number; missed: number } {
+  if (!record) return { state: "none", count: 0, missed: 0 };
   const gap = daysBetween(record.last, today);
   // A clock set back puts the last day played after today: count it as today.
-  if (gap <= 0) return { state: "lit", count: record.count };
-  if (gap === 1) return { state: "grey", count: record.count };
-  if (gap <= 1 + FORGIVEN_DAYS) return { state: "paused", count: record.count };
-  return { state: "none", count: 0 };
+  if (gap <= 0) return { state: "lit", count: record.count, missed: 0 };
+  if (gap === 1) return { state: "grey", count: record.count, missed: 0 };
+  if (gap <= 1 + FORGIVEN_DAYS) return { state: "paused", count: record.count, missed: gap - 1 };
+  return { state: "none", count: 0, missed: 0 };
 }
 
 /** The record after a hand is finished on `today`, and whether it was the

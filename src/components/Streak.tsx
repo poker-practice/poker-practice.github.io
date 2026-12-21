@@ -1,60 +1,59 @@
 import { useEffect } from "react";
 import { StreakFlameIcon } from "./icons";
-import { useStreak } from "../streak/useStreak";
-import { dismissPopup } from "../streak/store";
+import { useCelebration } from "../streak/useStreak";
+import { dismissMessage, endCelebration } from "../streak/store";
+import { flameStep } from "../streak/streak";
 import { useSetting } from "../settings/store";
 import { useLayout } from "./LayoutContext";
 import "./Streak.css";
 
-/** How long the pop-up stays after the day's first hand (it also goes when
- *  the next hand is dealt). */
-const POPUP_MS = 3000;
+/** How long the "N Day Streak!" message stays (it also goes when the next
+ *  hand is dealt), and the flame, a little longer. */
+const MESSAGE_MS = 3000;
+const FLAME_MS = 5000;
 
-function describe(state: "lit" | "grey" | "paused", count: number): string {
-  const days = `${count}-day streak`;
-  if (state === "grey") return `${days}, no hand played yet today`;
-  if (state === "paused") return `${days}, paused: play a hand today to keep it`;
-  return days;
-}
-
-// The daily streak at the bottom left of the table: the flame and its number,
-// and the pop-up beside it after the day's first hand. Nothing with no streak
-// or with Show streak off (the streak still counts). `covered`: something
-// else has the spot (the error banner on a phone), so it waits.
+// After the day's first hand, for a few seconds: the streak's flame and number
+// at the bottom left of the table, and the message beside it. Then nothing
+// (Settings shows the streak). Nothing with Show streak off (it still counts).
+// `covered`: something else has the spot (the error banner on a phone).
 export default function Streak({ covered = false }: { covered?: boolean }) {
-  const { state, count, step, popup } = useStreak();
+  const celebration = useCelebration();
   const [show] = useSetting("showStreak");
   const layout = useLayout();
   const big = layout.kind === "portrait";
+  const count = celebration?.count ?? null;
 
-  // The pop-up goes after a while, and never waits while the streak is hidden.
+  // Each goes after its time; nothing waits while the streak is hidden.
   useEffect(() => {
-    if (popup === null) return;
+    if (count === null) return;
     if (!show) {
-      dismissPopup();
+      endCelebration();
       return;
     }
-    const timer = setTimeout(dismissPopup, POPUP_MS);
-    return () => clearTimeout(timer);
-  }, [popup, show]);
+    const message = setTimeout(dismissMessage, MESSAGE_MS);
+    const flame = setTimeout(endCelebration, FLAME_MS);
+    return () => {
+      clearTimeout(message);
+      clearTimeout(flame);
+    };
+  }, [count, show]);
 
-  const visible = show && state !== "none" && !covered;
+  const visible = show && !covered && celebration !== null;
+  const step = flameStep(count ?? 1);
   return (
     <>
       {visible && (
-        <div className={`streak streak--${state}`} role="img" aria-label={describe(state, count)}>
-          <StreakFlameIcon step={step} state={state} size={big ? 64 : 46} />
-          <span className="streak-count" aria-hidden="true">
-            {count.toLocaleString("en-US")}
-          </span>
+        <div className="streak" aria-hidden="true" style={{ animationDuration: `${FLAME_MS}ms` }}>
+          <StreakFlameIcon step={step} state="lit" size={big ? 64 : 46} />
+          <span className="streak-count">{celebration.count.toLocaleString("en-US")}</span>
         </div>
       )}
       {/* There from the start, so screen readers announce what appears in it. */}
       <div className="streak-popup-area" role="status">
-        {visible && popup !== null && (
-          <div className="streak-popup" style={{ animationDuration: `${POPUP_MS}ms` }}>
+        {visible && celebration.message && (
+          <div className="streak-popup" style={{ animationDuration: `${MESSAGE_MS}ms` }}>
             <StreakFlameIcon step={step} state="lit" size={big ? 44 : 30} />
-            <span>{popup.toLocaleString("en-US")} Day Streak!</span>
+            <span>{celebration.count.toLocaleString("en-US")} Day Streak!</span>
           </div>
         )}
       </div>

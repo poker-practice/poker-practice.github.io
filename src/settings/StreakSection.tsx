@@ -1,10 +1,39 @@
 import { useSetting } from "./store";
+import { useStreak } from "../streak/useStreak";
+import { StreakFlameIcon } from "../components/icons";
 
-// The daily streak's flame on the table.
+/** Where the streak stands today, in a line. */
+function status(state: string, missed: number): string {
+  switch (state) {
+    case "lit":
+      return "Today counts.";
+    case "grey":
+      return "Play a hand today to keep it going.";
+    case "paused":
+      return missed === 1
+        ? "Paused: you missed a day. Play a hand today or tomorrow to keep it."
+        : "Paused: you missed two days. Play a hand today to keep it.";
+    default:
+      return "Finish a hand to start one.";
+  }
+}
+
+// The daily streak: how long it is, and whether the table shows it after the
+// day's first hand.
 export default function StreakSection() {
   const [show, setShow] = useSetting("showStreak");
+  const { state, count, missed, step } = useStreak();
   return (
     <>
+      <div className="setting-row">
+        <span>Your streak</span>
+        <span className="streak-summary">
+          {state !== "none" && <StreakFlameIcon step={step} state={state} size={28} />}
+          {state === "none" ? "None" : `${count.toLocaleString("en-US")} ${count === 1 ? "day" : "days"}`}
+        </span>
+      </div>
+      <p className="setting-note">{status(state, missed)}</p>
+
       <div className="setting-row">
         <span id="show-streak-label">Show streak</span>
         <button
@@ -17,7 +46,10 @@ export default function StreakSection() {
         />
       </div>
       <p id="show-streak-note" className="setting-note">
-        Finish a hand each day to keep your streak going; up to two missed days in a row are forgiven. Hidden, the streak keeps counting. It's kept in this browser on this device.
+        After your first hand each day, the table shows your streak for a few seconds. Off, it doesn't, and the streak still counts.
+      </p>
+      <p className="setting-note">
+        Finish a hand each day to keep your streak going; up to two missed days in a row are forgiven. It's kept in this browser on this device.
       </p>
     </>
   );
