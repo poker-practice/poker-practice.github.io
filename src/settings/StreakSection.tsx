@@ -18,21 +18,31 @@ function status(state: string, missed: number): string {
   }
 }
 
-// The daily streak: how long it is, and whether the table shows it after the
-// day's first hand.
+/** A streak's length: "None", "1 day", "1,000 days". */
+function days(count: number): string {
+  return count === 0 ? "None" : `${count.toLocaleString("en-US")} ${count === 1 ? "day" : "days"}`;
+}
+
+// The daily streak: how long it is, the longest so far, and whether the table
+// shows it after the day's first hand.
 export default function StreakSection() {
   const [show, setShow] = useSetting("showStreak");
-  const { state, count, missed, step } = useStreak();
+  const { state, count, missed, step, longest } = useStreak();
   return (
     <>
       <div className="setting-row">
         <span>Your streak</span>
         <span className="streak-summary">
           {state !== "none" && <StreakFlameIcon step={step} state={state} size={28} />}
-          {state === "none" ? "None" : `${count.toLocaleString("en-US")} ${count === 1 ? "day" : "days"}`}
+          {days(count)}
         </span>
       </div>
       <p className="setting-note">{status(state, missed)}</p>
+
+      <div className="setting-row">
+        <span>Longest streak</span>
+        <span className="streak-summary">{days(longest)}</span>
+      </div>
 
       <div className="setting-row">
         <span id="show-streak-label">Show streak</span>

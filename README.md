@@ -223,14 +223,16 @@ src/
     SettingsPage        the page (#settings), over the table
     OfflineSection      offline mode: the switch, progress, turning it off
     BotsSection         the bots' minimum thinking time
-    StreakSection       your streak and where it stands; Show streak
+    StreakSection       your streak and where it stands; the longest one;
+                        Show streak
     useOffline.tsx      offline mode's state (shared), wake lock, service worker
     eta.ts              the download's time left
   streak/
     streak.ts           the daily streak's rules: a finished hand counts the
                         day, two missed days are forgiven, the 16 flames
-    store.ts            the streak saved in localStorage (`streak`:
-                        {count, last}), one per device and browser
+    store.ts            the streak and the longest one, saved in localStorage
+                        (`streak`: {count, last, longest}), one record per
+                        device and browser
     useStreak.ts        the streak today (changing at local midnight), and
                         the flame and message after the day's first hand
   engine/

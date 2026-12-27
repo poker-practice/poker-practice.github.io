@@ -1,8 +1,8 @@
 // The daily streak kept between visits: localStorage key `streak`, one JSON
-// record {count, last} (src/streak/streak.ts has the rules). Each device and
-// browser keeps its own. Also what the table shows after the day's first
-// hand (from the third day), the flame and its "N Day Streak!" message, which
-// lives only in this page.
+// record {count, last, longest} (src/streak/streak.ts has the rules). Each
+// device and browser keeps its own. Also what the table shows after the day's
+// first hand (from the third day), the flame and its "N Day Streak!" message,
+// which lives only in this page.
 import { dayKey, recordHand, SHOW_FROM, toRecord } from "./streak";
 import type { StreakRecord } from "./streak";
 

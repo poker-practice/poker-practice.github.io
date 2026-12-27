@@ -194,7 +194,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* A second row in a section, after a note. */
-.setting-note + .setting-row {
+/* A later row in a section, after a note or another row. */
+.setting-note + .setting-row,
+.setting-row + .setting-row {
   margin-top: 18px;
 }

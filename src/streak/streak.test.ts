@@ -4,7 +4,7 @@ import type { StreakRecord } from "./streak";
 import { advanceStreet, applyAction, createTable, startHand } from "../engine/game";
 import type { EngineState } from "../engine/game";
 
-const rec = (count: number, last: string): StreakRecord => ({ count, last });
+const rec = (count: number, last: string, longest = count): StreakRecord => ({ count, last, longest });
 
 describe("dayKey and daysBetween", () => {
   it("names the local day", () => {
@@ -30,7 +30,13 @@ describe("dayKey and daysBetween", () => {
 
 describe("toRecord", () => {
   it("accepts a record", () => {
-    expect(toRecord({ count: 3, last: "2026-12-21" })).toEqual(rec(3, "2026-12-21"));
+    expect(toRecord({ count: 3, last: "2026-12-21", longest: 12 })).toEqual(rec(3, "2026-12-21", 12));
+  });
+
+  it("takes the count as the longest when none is saved (an older record) or it can't be right", () => {
+    expect(toRecord({ count: 3, last: "2026-12-21" })).toEqual(rec(3, "2026-12-21", 3));
+    for (const longest of [null, "12", 12.5, 2, -1])
+      expect(toRecord({ count: 3, last: "2026-12-21", longest }), JSON.stringify(longest)).toEqual(rec(3, "2026-12-21", 3));
   });
 
   it("refuses anything else", () => {
@@ -82,14 +88,21 @@ describe("recordHand", () => {
     expect(recordHand(rec(4, "2026-12-21"), "2026-12-24").record).toEqual(rec(5, "2026-12-24"));
   });
   it("starts again at 1 after three missed days", () => {
-    expect(recordHand(rec(4, "2026-12-21"), "2026-12-25")).toEqual({ record: rec(1, "2026-12-25"), firstToday: true });
+    expect(recordHand(rec(4, "2026-12-21"), "2026-12-25")).toEqual({ record: rec(1, "2026-12-25", 4), firstToday: true });
+  });
+  it("keeps the longest streak until a longer one passes it", () => {
+    expect(recordHand(rec(1, "2026-12-21", 4), "2026-12-22").record).toEqual(rec(2, "2026-12-22", 4));
+    expect(recordHand(rec(3, "2026-12-21", 4), "2026-12-22").record).toEqual(rec(4, "2026-12-22", 4));
+    expect(recordHand(rec(4, "2026-12-21", 4), "2026-12-22").record).toEqual(rec(5, "2026-12-22", 5));
+    // A shorter streak that ends doesn't change it.
+    expect(recordHand(rec(3, "2026-12-21", 9), "2026-12-31").record).toEqual(rec(1, "2026-12-31", 9));
   });
   it("goes over month and year ends", () => {
     expect(recordHand(rec(9, "2026-12-31"), "2027-01-01").record).toEqual(rec(10, "2027-01-01"));
     expect(recordHand(rec(9, "2026-11-30"), "2026-12-03").record).toEqual(rec(10, "2026-12-03"));
   });
   it("keeps the streak when the clock is set back, and moves the day back", () => {
-    expect(recordHand(rec(6, "2026-12-21"), "2026-12-20")).toEqual({ record: rec(6, "2026-12-20"), firstToday: false });
+    expect(recordHand(rec(6, "2026-12-21", 9), "2026-12-20")).toEqual({ record: rec(6, "2026-12-20", 9), firstToday: false });
   });
 });
 
@@ -188,8 +201,20 @@ describe("streak store", () => {
     saved.set("streak", JSON.stringify(rec(40, "2026-12-10")));
     const store = await import("./store");
     store.countFinishedHand(new Date(2026, 11, 21, 9));
-    expect(store.getRecord()).toEqual(rec(1, "2026-12-21"));
+    expect(store.getRecord()).toEqual(rec(1, "2026-12-21", 40));
     expect(store.getCelebration()).toBeNull();
+  });
+
+  it("saves the longest streak, from a record that didn't have it, for later visits", async () => {
+    saved.set("streak", JSON.stringify({ count: 40, last: "2026-12-10" }));
+    let store = await import("./store");
+    expect(store.getRecord()).toEqual(rec(40, "2026-12-10", 40));
+    store.countFinishedHand(new Date(2026, 11, 21, 9));
+    expect(JSON.parse(saved.get("streak")!)).toEqual(rec(1, "2026-12-21", 40));
+    vi.resetModules();
+    store = await import("./store");
+    store.countFinishedHand(new Date(2026, 11, 22, 9));
+    expect(JSON.parse(saved.get("streak")!)).toEqual(rec(2, "2026-12-22", 40));
   });
 
   it("reads a saved streak and ignores a damaged one", async () => {

@@ -6,12 +6,16 @@
 // These are pure functions of the record and a date; src/streak/store.ts keeps
 // the record (localStorage key `streak`) and src/streak/useStreak.ts shows it.
 
-/** The saved streak: how many days played, and the last of them. */
+/** The saved streak: how many days played, and the last of them; and the
+ *  longest streak so far. */
 export interface StreakRecord {
   /** Days played in this streak, at least 1. */
   count: number;
   /** The local date of the last day played, "YYYY-MM-DD". */
   last: string;
+  /** Days played in the longest streak, which may be this one: at least
+   *  `count`. It stays when a streak ends. */
+  longest: number;
 }
 
 /** The streak on a day (Settings shows it; the flame by the table is lit,
@@ -54,16 +58,18 @@ export function daysBetween(from: string, to: string): number {
   return Math.round(dayNumber(to) - dayNumber(from));
 }
 
-/** A record read back from storage, or null if it isn't one. */
+/** A record read back from storage, or null if it isn't one. One saved before
+ *  the longest streak was kept doesn't have it: its own count is the longest
+ *  known. */
 export function toRecord(value: unknown): StreakRecord | null {
   if (typeof value !== "object" || value === null) return null;
-  const { count, last } = value as Partial<StreakRecord>;
+  const { count, last, longest } = value as Partial<StreakRecord>;
   if (!Number.isInteger(count) || count! < 1) return null;
   if (typeof last !== "string" || !DAY_KEY.test(last)) return null;
   const [, y, m, d] = DAY_KEY.exec(last)!;
   const date = new Date(Date.UTC(Number(y), Number(m) - 1, Number(d)));
   if (date.getUTCMonth() !== Number(m) - 1 || date.getUTCDate() !== Number(d)) return null;
-  return { count: count!, last };
+  return { count: count!, last, longest: Number.isInteger(longest) ? Math.max(longest!, count!) : count! };
 }
 
 /** The streak on `today` (a day key): its state, number, and the days
@@ -81,14 +87,14 @@ export function streakView(record: StreakRecord | null, today: string): { state:
 /** The record after a hand is finished on `today`, and whether it was the
  *  day's first (the one that counts, and brings the pop-up). */
 export function recordHand(record: StreakRecord | null, today: string): { record: StreakRecord; firstToday: boolean } {
-  if (!record) return { record: { count: 1, last: today }, firstToday: true };
+  if (!record) return { record: { count: 1, last: today, longest: 1 }, firstToday: true };
   const gap = daysBetween(record.last, today);
   if (gap === 0) return { record, firstToday: false };
   // The clock was set back: keep the streak, and the day played moves back to
   // today so it heals once the clock is right.
-  if (gap < 0) return { record: { count: record.count, last: today }, firstToday: false };
-  if (gap <= 1 + FORGIVEN_DAYS) return { record: { count: record.count + 1, last: today }, firstToday: true };
-  return { record: { count: 1, last: today }, firstToday: true };
+  if (gap < 0) return { record: { ...record, last: today }, firstToday: false };
+  const count = gap <= 1 + FORGIVEN_DAYS ? record.count + 1 : 1;
+  return { record: { count, last: today, longest: Math.max(record.longest, count) }, firstToday: true };
 }
 
 /** Which of the 16 flames a streak of `count` days shows: 0 to 15. */

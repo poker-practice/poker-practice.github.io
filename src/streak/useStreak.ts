@@ -12,6 +12,8 @@ export interface Streak {
   missed: number;
   /** Which flame: 0 to 15 (streak.ts, STEPS). */
   step: number;
+  /** Days played in the longest streak so far; 0 before the first. */
+  longest: number;
 }
 
 /** Today's local day, changing at midnight. Phones pause timers in the
@@ -44,7 +46,7 @@ export function useStreak(): Streak {
   const record = useSyncExternalStore(subscribe, getRecord);
   const today = useToday();
   const view = streakView(record, today);
-  return { ...view, step: flameStep(view.count) };
+  return { ...view, step: flameStep(view.count), longest: record?.longest ?? 0 };
 }
 
 /** The flame and message on the table after the day's first hand. */
