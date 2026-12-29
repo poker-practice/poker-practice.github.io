@@ -2,7 +2,7 @@
 // the hand count, saved in the browser between hands. A hand in progress isn't
 // saved, so a refresh mid-hand deals again from the stacks it started with.
 
-import { createTable, SEATS, STARTING_STACK } from "./game";
+import { createTable, matchDecided, refillBusted, SEATS, STARTING_STACK } from "./game";
 import type { EngineState } from "./game";
 
 const KEY = "6max-match";
@@ -13,6 +13,8 @@ interface SavedMatch {
   handNumber: number;
 }
 
+const total = (stacks: number[]) => stacks.reduce((a, b) => a + b, 0);
+
 function isValid(m: unknown): m is SavedMatch {
   if (typeof m !== "object" || m === null) return false;
   const { stacks, button, handNumber } = m as Partial<SavedMatch>;
@@ -20,11 +22,9 @@ function isValid(m: unknown): m is SavedMatch {
     Array.isArray(stacks) &&
     stacks.length === SEATS &&
     stacks.every((s) => Number.isInteger(s) && s >= 0) &&
-    // No chips made or lost.
-    stacks.reduce((a, b) => a + b, 0) === SEATS * STARTING_STACK &&
-    // The match is still on: you have chips, and so does someone else.
-    stacks[0] > 0 &&
-    stacks.filter((s) => s > 0).length >= 2 &&
+    // No chips made or lost: everyone's starting stack, and any refills.
+    total(stacks) >= SEATS * STARTING_STACK &&
+    total(stacks) % STARTING_STACK === 0 &&
     Number.isInteger(button) &&
     button! >= -1 &&
     button! < SEATS &&
@@ -33,27 +33,32 @@ function isValid(m: unknown): m is SavedMatch {
   );
 }
 
-// A seated table at the saved stacks (the busted sitting out), or a fresh one
-// if nothing usable is saved.
-export function loadTable(): EngineState {
-  const table = createTable();
+// A seated table at the saved stacks, or a fresh one if nothing usable is
+// saved or that match is over. The busted sit out or, with `refill` (the
+// player's setting), have their new stacks already.
+export function loadTable(refill: boolean): EngineState {
+  const fresh = createTable();
   let saved: unknown = null;
   try {
     saved = JSON.parse(localStorage.getItem(KEY) ?? "null");
   } catch {
     // storage unavailable or corrupt: start fresh
   }
-  if (!isValid(saved)) return table;
-  return {
-    ...table,
-    players: table.players.map((p, i) => ({
+  if (!isValid(saved)) return fresh;
+  const { stacks, button, handNumber } = saved;
+  const table: EngineState = {
+    ...fresh,
+    refill,
+    players: fresh.players.map((p, i) => ({
       ...p,
-      stack: saved.stacks[i],
-      status: saved.stacks[i] > 0 ? "active" : "out",
+      stack: stacks[i],
+      status: stacks[i] > 0 ? "active" : "out",
     })),
-    button: saved.button,
-    handNumber: saved.handNumber,
+    button,
+    handNumber,
   };
+  if (matchDecided(table)) return fresh;
+  return refill ? refillBusted(table) : table;
 }
 
 // Save the match between hands; forget it once the match is over.

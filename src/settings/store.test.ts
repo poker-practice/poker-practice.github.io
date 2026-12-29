@@ -35,6 +35,15 @@ describe("parse", () => {
   });
 });
 
+describe("refillBusted", () => {
+  it("is off (a freeze-out) unless turned on", () => {
+    expect(DEFAULTS.refillBusted).toBe(false);
+    expect(parse(JSON.stringify({ showCards: true, minThinkSeconds: 2 })).refillBusted).toBe(false);
+    expect(parse(JSON.stringify({ refillBusted: true })).refillBusted).toBe(true);
+    expect(parse(JSON.stringify({ refillBusted: 1 })).refillBusted).toBe(false);
+  });
+});
+
 describe("showStreak", () => {
   it("is on unless turned off", () => {
     expect(DEFAULTS.showStreak).toBe(true);

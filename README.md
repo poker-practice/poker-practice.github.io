@@ -24,8 +24,12 @@ the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
   each bot takes at least that long to act, and the table holds for a second
   before each new card and before a showdown, so you can follow the hand. Once
   you fold, the rest plays at full speed.
-- **Settings** (the gear, top-right): offline mode and the bots' minimum
-  thinking time. Next to the gear,
+- **Refill busted players** (in Settings, off unless you turn it on): anyone
+  who's out of chips, you included, gets a full $200 for the next hand, and the
+  first player to reach $1,200 wins. Off, the match is a freeze-out. See
+  [Rules](#rules--setup).
+- **Settings** (the gear, top-right): offline mode, the bots' minimum
+  thinking time, refills and the daily streak. Next to the gear,
   offline mode shows the download's progress, then a green circle once the
   data is saved.
 - **One tab at a time**: the tab you opened last plays. The one it took over
@@ -60,8 +64,16 @@ the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
   (MUCK tab, cards face down).
 - **Button** rotates each hand; blinds are posted by the next live seats (with
   the heads-up small-blind-on-the-button rule once the table shrinks).
-- **Freeze-out**: a bot at 0 chips sits out. The game ends when **you** bust or
-  when one player holds every chip — hit **New Game** to re-seat everyone.
+- **Freeze-out** (the default): a bot at 0 chips sits out. The game ends when
+  **you** bust or when one player holds every chip — hit **New Game** to
+  re-seat everyone.
+- **Refills** (Settings → Refill busted players): a player at 0 chips, you
+  included, gets a full 200 for the next hand, so busting doesn't end the game
+  and the chips in play grow. The first player to reach **1,200** wins; if two
+  get there in the same hand, the one with more does (level, they play on).
+  The setting counts at each deal and as each hand ends, so it can change
+  during a match: turned on, players already out are back for the next hand;
+  turned off, the chips added stay in play and 1,200 still wins.
 - **Short all-ins**: an all-in raise smaller than a full raise doesn't reopen
   the betting to players who already acted (they may only call or fold), unless
   several short all-ins add up to a full raise.
@@ -164,10 +176,11 @@ version and the `wasm32-unknown-unknown` target; `npm run dev` and
 - `npm run build` type-checks and builds into `dist/`.
 - `npm test` runs the unit tests (vitest); `npm run test:solver` the solver's
   Rust tests.
-- `npm run simulate [hands]` plays thousands of hands with every seat on the
-  random bot, checking that no chips are made or lost, no stack goes negative,
-  every hand finishes, no chips no one matched are left in the pot, and each
-  hand's winners are exactly the players who came out ahead.
+- `npm run simulate [hands]` plays thousands of hands of each format
+  (freeze-out and refills) with every seat on the random bot, checking that no
+  chips are made or lost, no stack goes negative, every hand finishes, no chips
+  no one matched are left in the pot, each hand's winners are exactly the
+  players who came out ahead, and a match ends just when it should.
 - `npm run icons` re-renders the app icons (`public/apple-touch-icon.png`,
   `public/icons/*.png`) from `scripts/icon.svg` with headless Chrome
   (`CHROME=/path/to/chrome` to use another binary). `public/favicon.svg` is the
@@ -223,6 +236,7 @@ src/
     SettingsPage        the page (#settings), over the table
     OfflineSection      offline mode: the switch, progress, turning it off
     BotsSection         the bots' minimum thinking time
+    MatchSection        refill busted players, or a freeze-out
     StreakSection       your streak and where it stands; the longest one;
                         Show streak
     useOffline.tsx      offline mode's state (shared), wake lock, service worker

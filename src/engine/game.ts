@@ -12,9 +12,13 @@
 //   applyAction(state, act) -> apply one player's action
 //   advanceStreet(state)    -> deal the next street / run out / go to showdown
 //
-// Chip model: blinds 1/2, everyone starts at 200 (100bb). A player at 0 chips
-// is 'out' and sits out future hands. When one player has all the chips the
-// match is over — and so is it the moment the human busts.
+// Chip model: blinds 1/2, everyone starts at 200 (100bb). The first player to
+// have 1200, everyone's starting chips together, wins the match. What happens
+// to a player at 0 chips is the match's format (EngineState.refill):
+//   freeze-out — they're 'out' and sit out future hands, so 1200 is every chip;
+//                and the match is over the moment the human busts.
+//   refill     — they get a full 200 for the next hand, human included, so the
+//                chips in play grow by 200 each time.
 
 import { createDeck, shuffle } from "./cards";
 import type { Card } from "./cards";
@@ -25,6 +29,8 @@ export const SEATS = 6;
 export const SMALL_BLIND = 1;
 export const BIG_BLIND = 2;
 export const STARTING_STACK = 200;
+// The first player to have this many chips wins the match.
+export const WINNING_STACK = SEATS * STARTING_STACK;
 
 // Seat 0 is the human; the bots follow clockwise in A-to-E order.
 export const BOT_NAMES = [
@@ -42,7 +48,7 @@ export const BOT_NAMES = [
 //   'active' — in the hand, has chips, can still act
 //   'allin'  — in the hand, no chips left to act with
 //   'folded' — out of this hand
-//   'out'    — busted, sitting out until a new game
+//   'out'    — busted, sitting out until a new game (or a refill)
 export type EngineStatus = "active" | "allin" | "folded" | "out";
 export type Street = "preflop" | "flop" | "turn" | "river";
 // phase drives the orchestration layer:
@@ -50,7 +56,7 @@ export type Street = "preflop" | "flop" | "turn" | "river";
 //   'betting'         — waiting on state.toAct to act
 //   'street-complete' — betting closed; caller runs advanceStreet
 //   'hand-over'       — hand decided (fold-out or showdown); await next hand
-//   'match-over'      — one player holds every chip
+//   'match-over'      — someone won the match, or the human busted out of it
 export type EnginePhase =
   | "waiting"
   | "betting"
@@ -141,6 +147,11 @@ export interface Results {
 
 export interface EngineState {
   players: EnginePlayer[];
+  // The match's format: a busted player gets a full stack for the next hand,
+  // or (a freeze-out) sits out. It counts when a hand is dealt and when one
+  // ends, and can change in between (hooks/useGameState.ts sets it from the
+  // player's settings).
+  refill: boolean;
   button: number;
   sbSeat: number;
   bbSeat: number;
@@ -180,6 +191,7 @@ function createPlayers(): EnginePlayer[] {
 export function createTable(): EngineState {
   return {
     players: createPlayers(),
+    refill: false,
     button: -1, // startHand advances it, so the first hand's button is seat 0
     sbSeat: -1,
     bbSeat: -1,
@@ -223,10 +235,21 @@ function nextSeat(
   return -1;
 }
 
+// Every busted player back at a full stack.
+export function refillBusted(state: EngineState): EngineState {
+  return {
+    ...state,
+    players: state.players.map((p) =>
+      p.stack === 0 ? { ...p, stack: STARTING_STACK, status: "active" } : p,
+    ),
+  };
+}
+
 // `deck` (optional, for the bot engine's replays): the cards to deal, popped
 // off the end; a fresh shuffled deck when left out.
 export function startHand(prev: EngineState, deck?: Card[]): EngineState {
-  const players: EnginePlayer[] = prev.players.map((p) => ({
+  const seated = prev.refill ? refillBusted(prev) : prev;
+  const players: EnginePlayer[] = seated.players.map((p) => ({
     ...p,
     holeCards: [],
     bet: 0,
@@ -238,9 +261,11 @@ export function startHand(prev: EngineState, deck?: Card[]): EngineState {
     status: p.stack > 0 ? "active" : "out",
   }));
 
+  // No hand to deal: the match ends here, with the last hand still on the
+  // table. (The human busted with refills on, and they were turned off since.)
   const live = contenders(players);
   if (live.length < 2 || humanBusted(players)) {
-    return { ...prev, players, phase: "match-over" };
+    return { ...prev, phase: "match-over" };
   }
 
   const button = nextSeat(players, prev.button, (p) => p.stack > 0);
@@ -743,17 +768,14 @@ function settle(state: EngineState, reveal: boolean): EngineState {
   }
   if (split) log.push("Split pot");
 
-  // Players who busted out are re-seated (as 'out') by the next startHand;
-  // here we only need to know whether the match is decided: one player holds
-  // every chip, or the human has busted.
-  const matchOver =
-    players.filter((p) => p.stack > 0).length < 2 || humanBusted(players);
+  // Players who busted out are re-seated (as 'out', or with a refill) by the
+  // next startHand; here we only need to know whether the match is decided.
+  const after: EngineState = { ...state, players };
   return {
-    ...state,
-    players,
+    ...after,
     pot: 0,
     toAct: -1,
-    phase: matchOver ? "match-over" : "hand-over",
+    phase: matchDecided(after) ? "match-over" : "hand-over",
     results: {
       pots: potResults,
       winners,
@@ -769,7 +791,16 @@ function humanBusted(players: EnginePlayer[]): boolean {
   return players.some((p) => p.isHuman && p.stack === 0);
 }
 
-// The overall match winner (valid once phase === 'match-over').
+// Who has won the match, between hands: the first player to WINNING_STACK, or
+// null while no one has. Two can get there in the same hand once players have
+// been refilled: the one with more wins, and if they're level they play on.
 export function matchWinner(state: EngineState): EnginePlayer | null {
-  return state.players.find((p) => p.stack > 0) ?? null;
+  const [first, second] = [...state.players].sort((a, b) => b.stack - a.stack);
+  return first.stack >= WINNING_STACK && first.stack > second.stack ? first : null;
+}
+
+// Whether the match is over, between hands: someone has won it or, in a
+// freeze-out, the human has busted.
+export function matchDecided(state: EngineState): boolean {
+  return matchWinner(state) !== null || (!state.refill && humanBusted(state.players));
 }

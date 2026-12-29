@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createDeck } from '../engine/cards';
 import { applyAction, createTable, legalActions, startHand, type Action, type EngineState } from '../engine/game';
 import { advance, AdvanceError, BAR_DELAY_MS, STREET_PAUSE_MS, type Bot, type Thinking } from './advance';
 
@@ -19,9 +20,9 @@ function fakeBot(opts: { delay?: number; live?: boolean; failAt?: number } = {})
   return bot;
 }
 
-// `pace` can be changed while it runs: the minimum thinking time (ms), and
-// whether a newer run took over.
-function run(bot: Bot, start = startHand(createTable()), pace = { min: 0, cancelled: false }) {
+// `pace` can be changed while it runs: the minimum thinking time (ms),
+// whether a newer run took over, and whether busted players are refilled.
+function run(bot: Bot, start = startHand(createTable()), pace: { min: number; cancelled: boolean; refill?: boolean } = { min: 0, cancelled: false }) {
   const states: EngineState[] = [];
   const times: number[] = []; // when each state came, from the start
   const thinks: (Thinking | null)[] = [];
@@ -34,6 +35,7 @@ function run(bot: Bot, start = startHand(createTable()), pace = { min: 0, cancel
     onThink: (t) => thinks.push(t),
     cancelled: () => pace.cancelled,
     minThinkMs: () => pace.min,
+    refill: () => pace.refill ?? false,
   });
   return { done, states, times, thinks, pace };
 }
@@ -111,6 +113,32 @@ describe('advance', () => {
     await vi.runAllTimersAsync();
     await after.done;
     expect(bot.warm).toHaveBeenCalled();
+  });
+});
+
+describe('refills', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('are on or off as the setting has it when the hand ends', async () => {
+    // Dealt from an unshuffled deck, you have ace-king and Brian (the big
+    // blind) makes the straight 10 to ace. Everyone else folds.
+    const brian: Bot = { ...fakeBot(), bestMove: async (s) => ({ type: s.toAct === 2 ? 'call' : 'fold' }) };
+    const allin = async (before: boolean, after: boolean) => {
+      const dealt = run(brian, startHand(createTable(), createDeck()));
+      await vi.runAllTimersAsync();
+      const r = run(brian, applyAction(await dealt.done, { type: 'allin' }), { min: 2000, cancelled: false, refill: before });
+      await vi.advanceTimersByTimeAsync(1000); // Amy is up; Brian hasn't called yet
+      r.pace.refill = after;
+      await vi.runAllTimersAsync();
+      const end = await r.done;
+      expect(end.players.map((p) => p.stack)).toEqual([0, 199, 401, 200, 200, 200]);
+      return end.phase;
+    };
+    expect(await allin(false, true)).toBe('hand-over');
+    expect(await allin(true, true)).toBe('hand-over');
+    expect(await allin(true, false)).toBe('match-over');
+    expect(await allin(false, false)).toBe('match-over');
   });
 });
 

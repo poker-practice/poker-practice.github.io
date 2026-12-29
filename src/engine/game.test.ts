@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { advanceStreet, applyAction, createTable, startHand, type Action, type EngineState } from './game';
+import { advanceStreet, applyAction, createTable, matchWinner, startHand, type Action, type EngineState } from './game';
 import { createDeck } from './cards';
 import { toGameState } from './adapt';
 
@@ -8,16 +8,16 @@ import { toGameState } from './adapt';
 // Emily (seat 5) acts first, then You (seat 0), Amy, Brian, Carol, Dave.
 const DECK = createDeck();
 
-function deal(stacks: number[], holes: Record<number, [string, string]>, board: string[]): EngineState {
+function deal(stacks: number[], holes: Record<number, [string, string]>, board: string[], refill = false): EngineState {
   const used = new Set([...Object.values(holes).flat(), ...board]);
   const spare = DECK.filter((c) => !used.has(c.id)).map((c) => c.id);
   const order: string[] = [];
-  for (let seat = 0; seat < 6; seat++) order.push(...(holes[seat] ?? [spare.shift()!, spare.shift()!]));
+  for (let seat = 0; seat < 6; seat++) if (stacks[seat] > 0) order.push(...(holes[seat] ?? [spare.shift()!, spare.shift()!]));
   order.push(...board);
   const rest = DECK.filter((c) => !order.includes(c.id));
   const deck = [...rest, ...order.reverse().map((id) => DECK.find((c) => c.id === id)!)];
   const t = createTable();
-  return startHand({ ...t, button: 1, players: t.players.map((p, i) => ({ ...p, stack: stacks[i] })) }, deck);
+  return startHand({ ...t, refill, button: 1, players: t.players.map((p, i) => ({ ...p, stack: stacks[i] })) }, deck);
 }
 
 // Each move in turn, dealing the next street whenever its betting is done.
@@ -30,9 +30,9 @@ function play(s: EngineState, moves: Action[]): EngineState {
   return s;
 }
 
-function finish(s: EngineState): EngineState {
+function finish(s: EngineState, phase = 'hand-over'): EngineState {
   while (s.phase === 'street-complete') s = advanceStreet(s);
-  expect(s.phase).toBe('hand-over');
+  expect(s.phase).toBe(phase);
   return s;
 }
 
@@ -149,5 +149,131 @@ describe('the result', () => {
     // Carol's kings beat Dave's queens for the $20 side pot, but she put in $30.
     expect(winners(s)).toEqual([[0, 40, 'One Pair']]);
     expect(stacks(s)).toEqual([60, 200, 200, 280, 260, 200]);
+  });
+});
+
+// Your all-in, called by Carol alone: with everyone at $200 it takes all of
+// the loser's chips. (Dave's big blind, $2, goes to the winner too.)
+const SHOWDOWN = [fold, allin, fold, fold, call, fold];
+const NINES_VS_ACES = { 0: ['9s', '9c'], 3: ['As', '9d'] } as Record<number, [string, string]>;
+const EVEN = [200, 200, 200, 200, 200, 200];
+const message = (s: EngineState) => toGameState(s).gameOverMessage;
+const inPlay = (s: EngineState) => s.players.reduce((sum, p) => sum + p.stack + p.commit, 0);
+
+describe('a freeze-out', () => {
+  it('seats a busted bot out of the next hands', () => {
+    const s = finish(play(deal(EVEN, ACES_VS_NINES, BOARD), SHOWDOWN));
+    expect(stacks(s)).toEqual([402, 200, 200, 0, 198, 200]);
+    const next = startHand(s);
+    expect(next.phase).toBe('betting');
+    expect(next.players[3]).toMatchObject({ status: 'out', stack: 0, holeCards: [] });
+    expect(next.button).toBe(4); // Carol's turn, skipped
+    expect(inPlay(next)).toBe(1200);
+  });
+
+  it('is over when you bust, whoever is ahead', () => {
+    const s = finish(play(deal(EVEN, NINES_VS_ACES, BOARD), SHOWDOWN), 'match-over');
+    expect(stacks(s)).toEqual([0, 200, 200, 402, 198, 200]);
+    expect(matchWinner(s)).toBe(null);
+    expect(message(s)).toBe('You busted — game over');
+    // Heads-up, that gives Carol every chip.
+    const last = finish(play(deal([600, 0, 0, 600, 0, 0], NINES_VS_ACES, BOARD), [allin, call]), 'match-over');
+    expect(matchWinner(last)!.name).toBe('Carol');
+    expect(message(last)).toBe('You busted — game over');
+  });
+
+  it('is won with every chip', () => {
+    const s = finish(play(deal([600, 0, 0, 600, 0, 0], ACES_VS_NINES, BOARD), [allin, call]), 'match-over');
+    expect(stacks(s)).toEqual([1200, 0, 0, 0, 0, 0]);
+    expect(message(s)).toBe('You win the match!');
+  });
+});
+
+describe('refills', () => {
+  it('give a busted bot a full stack for the next hand', () => {
+    const s = finish(play(deal(EVEN, ACES_VS_NINES, BOARD, true), SHOWDOWN));
+    // Until then the table shows they lost it all.
+    expect(stacks(s)).toEqual([402, 200, 200, 0, 198, 200]);
+    const next = startHand(s);
+    expect(next.button).toBe(3); // Carol, in her turn
+    expect(next.players[3]).toMatchObject({ status: 'active', stack: 200 });
+    expect(next.players[3].holeCards).toHaveLength(2);
+    expect(inPlay(next)).toBe(1400);
+  });
+
+  it("give you one too: busting doesn't end the match", () => {
+    const s = finish(play(deal(EVEN, NINES_VS_ACES, BOARD, true), SHOWDOWN));
+    expect(stacks(s)[0]).toBe(0);
+    expect(message(s)).toBe(null);
+    const next = startHand(s);
+    expect(next.phase).toBe('betting');
+    expect(next.players[0]).toMatchObject({ status: 'active', stack: 200 });
+    expect(inPlay(next)).toBe(1400);
+  });
+
+  it('go only to players with nothing left', () => {
+    const s = finish(play(deal([198, 200, 200, 200, 202, 200], ACES_VS_NINES, BOARD, true), SHOWDOWN));
+    expect(stacks(s)).toEqual([398, 200, 200, 2, 200, 200]);
+    const next = startHand(s);
+    expect(next.players[3]).toMatchObject({ stack: 2, commit: 0 });
+    expect(inPlay(next)).toBe(1200);
+  });
+
+  it('the first player to $1,200 wins, with others still in', () => {
+    // You win $202 each time.
+    const from = (you: number) => play(deal([you, 200, 200, 200, 200, 200], ACES_VS_NINES, BOARD, true), SHOWDOWN);
+    const short = finish(from(997));
+    expect(stacks(short)[0]).toBe(1199);
+    expect(matchWinner(short)).toBe(null);
+    const there = finish(from(998), 'match-over');
+    expect(stacks(there)).toEqual([1200, 200, 200, 0, 198, 200]);
+    expect(message(there)).toBe('You win the match!');
+  });
+
+  it('a bot can get there first, even with your last chips', () => {
+    const s = finish(play(deal([200, 200, 200, 1100, 100, 200], NINES_VS_ACES, BOARD, true), SHOWDOWN), 'match-over');
+    expect(stacks(s)).toEqual([0, 200, 200, 1302, 98, 200]);
+    expect(message(s)).toBe('Carol wins the match');
+  });
+
+  it('two get there in the same hand: the one with more wins, and level they play on', () => {
+    // You and Carol tie with a royal flush on the board and split what Emily
+    // (and Dave, $2) put in before folding.
+    const ROYAL = ['Ah', 'Kh', 'Qh', 'Jh', '10h'];
+    const hand = (emily: number) =>
+      play(deal([1190, 200, 200, 1190, 220, 200], { 0: ['2c', '3d'], 3: ['4c', '5d'] }, ROYAL, true), [
+        { type: 'raise', amount: emily }, call, fold, fold, call, fold,
+        check, check, { type: 'bet', amount: 2 }, call, fold,
+        check, check, check, check,
+      ]);
+    const level = finish(hand(20));
+    expect([stacks(level)[0], stacks(level)[3]]).toEqual([1201, 1201]);
+    expect(message(level)).toBe(null);
+    expect(startHand(level).phase).toBe('betting');
+    // An odd chip goes to Carol, the first left of the button.
+    const ahead = finish(hand(21), 'match-over');
+    expect([stacks(ahead)[0], stacks(ahead)[3]]).toEqual([1201, 1202]);
+    expect(message(ahead)).toBe('Carol wins the match');
+  });
+
+  it('turned on, bring back the players already out', () => {
+    // Carol, on the button, folds her small blind.
+    const s = finish(play(deal([600, 0, 0, 600, 0, 0], ACES_VS_NINES, BOARD), [fold]));
+    const next = startHand({ ...s, refill: true });
+    expect(next.players.map((p) => p.stack + p.commit)).toEqual([601, 200, 200, 599, 200, 200]);
+    expect(next.players.every((p) => p.status === 'active')).toBe(true);
+  });
+
+  it('turned off after you bust, end the match at the deal, the last hand still showing', () => {
+    const s = finish(play(deal(EVEN, NINES_VS_ACES, BOARD, true), SHOWDOWN));
+    const next = startHand({ ...s, refill: false });
+    expect(next).toEqual({ ...s, refill: false, phase: 'match-over' });
+    expect(message(next)).toBe('You busted — game over');
+  });
+
+  it('turned off with extra chips in play, leave the match to be won at $1,200', () => {
+    const s = finish(play(deal([998, 200, 200, 200, 200, 200], ACES_VS_NINES, BOARD), SHOWDOWN), 'match-over');
+    expect(stacks(s)).toEqual([1200, 200, 200, 0, 198, 200]);
+    expect(message(s)).toBe('You win the match!');
   });
 });
