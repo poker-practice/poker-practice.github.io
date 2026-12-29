@@ -49,9 +49,9 @@ export interface Hooks {
   // The least time a bot takes to act (ms; 0: as soon as it has decided).
   // Asked again while waiting, so a change applies to the bot that's up.
   minThinkMs(): number;
-  // Whether busted players are refilled for the next hand (EngineState.refill).
+  // Whether busted players rebuy before the next hand (EngineState.rebuys).
   // Asked as each street ends, so a change applies to the hand being played.
-  refill(): boolean;
+  rebuys(): boolean;
 }
 
 let thinkId = 0;
@@ -87,7 +87,7 @@ export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promi
         await hold(performance.now(), pauseMs, hooks.cancelled);
         if (hooks.cancelled()) break;
       }
-      s = advanceStreet({ ...s, refill: hooks.refill() });
+      s = advanceStreet({ ...s, rebuys: hooks.rebuys() });
       hooks.onState(s);
       if (s.phase === "betting") bot.warm(s);
       continue;

@@ -8,7 +8,7 @@ import { toGameState } from './adapt';
 // Emily (seat 5) acts first, then You (seat 0), Amy, Brian, Carol, Dave.
 const DECK = createDeck();
 
-function deal(stacks: number[], holes: Record<number, [string, string]>, board: string[], refill = false): EngineState {
+function deal(stacks: number[], holes: Record<number, [string, string]>, board: string[], rebuys = false): EngineState {
   const used = new Set([...Object.values(holes).flat(), ...board]);
   const spare = DECK.filter((c) => !used.has(c.id)).map((c) => c.id);
   const order: string[] = [];
@@ -17,7 +17,7 @@ function deal(stacks: number[], holes: Record<number, [string, string]>, board: 
   const rest = DECK.filter((c) => !order.includes(c.id));
   const deck = [...rest, ...order.reverse().map((id) => DECK.find((c) => c.id === id)!)];
   const t = createTable();
-  return startHand({ ...t, refill, button: 1, players: t.players.map((p, i) => ({ ...p, stack: stacks[i] })) }, deck);
+  return startHand({ ...t, rebuys, button: 1, players: t.players.map((p, i) => ({ ...p, stack: stacks[i] })) }, deck);
 }
 
 // Each move in turn, dealing the next street whenever its betting is done.
@@ -160,8 +160,8 @@ const EVEN = [200, 200, 200, 200, 200, 200];
 const message = (s: EngineState) => toGameState(s).gameOverMessage;
 const inPlay = (s: EngineState) => s.players.reduce((sum, p) => sum + p.stack + p.commit, 0);
 
-describe('a freeze-out', () => {
-  it('seats a busted bot out of the next hands', () => {
+describe('a freezeout', () => {
+  it('leaves a busted bot out of the next hands', () => {
     const s = finish(play(deal(EVEN, ACES_VS_NINES, BOARD), SHOWDOWN));
     expect(stacks(s)).toEqual([402, 200, 200, 0, 198, 200]);
     const next = startHand(s);
@@ -189,7 +189,7 @@ describe('a freeze-out', () => {
   });
 });
 
-describe('refills', () => {
+describe('rebuys', () => {
   it('give a busted bot a full stack for the next hand', () => {
     const s = finish(play(deal(EVEN, ACES_VS_NINES, BOARD, true), SHOWDOWN));
     // Until then the table shows they lost it all.
@@ -211,7 +211,7 @@ describe('refills', () => {
     expect(inPlay(next)).toBe(1400);
   });
 
-  it('go only to players with nothing left', () => {
+  it('are only for players with nothing left', () => {
     const s = finish(play(deal([198, 200, 200, 200, 202, 200], ACES_VS_NINES, BOARD, true), SHOWDOWN));
     expect(stacks(s)).toEqual([398, 200, 200, 2, 200, 200]);
     const next = startHand(s);
@@ -259,15 +259,15 @@ describe('refills', () => {
   it('turned on, bring back the players already out', () => {
     // Carol, on the button, folds her small blind.
     const s = finish(play(deal([600, 0, 0, 600, 0, 0], ACES_VS_NINES, BOARD), [fold]));
-    const next = startHand({ ...s, refill: true });
+    const next = startHand({ ...s, rebuys: true });
     expect(next.players.map((p) => p.stack + p.commit)).toEqual([601, 200, 200, 599, 200, 200]);
     expect(next.players.every((p) => p.status === 'active')).toBe(true);
   });
 
   it('turned off after you bust, end the match at the deal, the last hand still showing', () => {
     const s = finish(play(deal(EVEN, NINES_VS_ACES, BOARD, true), SHOWDOWN));
-    const next = startHand({ ...s, refill: false });
-    expect(next).toEqual({ ...s, refill: false, phase: 'match-over' });
+    const next = startHand({ ...s, rebuys: false });
+    expect(next).toEqual({ ...s, rebuys: false, phase: 'match-over' });
     expect(message(next)).toBe('You busted — game over');
   });
 

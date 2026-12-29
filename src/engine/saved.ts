@@ -2,7 +2,7 @@
 // the hand count, saved in the browser between hands. A hand in progress isn't
 // saved, so a refresh mid-hand deals again from the stacks it started with.
 
-import { createTable, matchDecided, refillBusted, SEATS, STARTING_STACK } from "./game";
+import { createTable, matchDecided, rebuyBusted, SEATS, STARTING_STACK } from "./game";
 import type { EngineState } from "./game";
 
 const KEY = "6max-match";
@@ -22,7 +22,7 @@ function isValid(m: unknown): m is SavedMatch {
     Array.isArray(stacks) &&
     stacks.length === SEATS &&
     stacks.every((s) => Number.isInteger(s) && s >= 0) &&
-    // No chips made or lost: everyone's starting stack, and any refills.
+    // No chips made or lost: everyone's starting stack, and any rebuys.
     total(stacks) >= SEATS * STARTING_STACK &&
     total(stacks) % STARTING_STACK === 0 &&
     Number.isInteger(button) &&
@@ -34,9 +34,9 @@ function isValid(m: unknown): m is SavedMatch {
 }
 
 // A seated table at the saved stacks, or a fresh one if nothing usable is
-// saved or that match is over. The busted sit out or, with `refill` (the
-// player's setting), have their new stacks already.
-export function loadTable(refill: boolean): EngineState {
+// saved or that match is over. The busted are out or, with `rebuys` (the
+// player's setting), have rebought already.
+export function loadTable(rebuys: boolean): EngineState {
   const fresh = createTable();
   let saved: unknown = null;
   try {
@@ -48,7 +48,7 @@ export function loadTable(refill: boolean): EngineState {
   const { stacks, button, handNumber } = saved;
   const table: EngineState = {
     ...fresh,
-    refill,
+    rebuys,
     players: fresh.players.map((p, i) => ({
       ...p,
       stack: stacks[i],
@@ -58,7 +58,7 @@ export function loadTable(refill: boolean): EngineState {
     handNumber,
   };
   if (matchDecided(table)) return fresh;
-  return refill ? refillBusted(table) : table;
+  return rebuys ? rebuyBusted(table) : table;
 }
 
 // Save the match between hands; forget it once the match is over.

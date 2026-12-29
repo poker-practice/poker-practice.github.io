@@ -1,14 +1,14 @@
 // Headless sanity check of the rules engine with every seat played by the
 // random bot:  npm run simulate [hands]
 //
-// Plays that many hands of each format, a freeze-out and with busted players
-// refilled: matches back to back (a new one whenever a match ends). Checks, at
-// every step, that no chips are made or lost (but for the refills), no stack
-// goes negative, every betting decision has legal actions, and every hand
-// finishes. Also that once bets are gathered, no chips no one matched are left
-// in the pot, that each hand's winners are exactly the players who came out
-// ahead, listed with what they gained, that everyone is dealt in or out as the
-// format has it, and that a match ends just when it should.
+// Plays that many hands of each format, a freezeout and with rebuys: matches
+// back to back (a new one whenever a match ends). Checks, at every step, that
+// no chips are made or lost (but for the rebuys), no stack goes negative, every
+// betting decision has legal actions, and every hand finishes. Also that once
+// bets are gathered, no chips no one matched are left in the pot, that each
+// hand's winners are exactly the players who came out ahead, listed with what
+// they gained, that everyone is dealt in or out as the format has it, and that
+// a match ends just when it should.
 
 import {
   createTable,
@@ -63,25 +63,25 @@ function checkResult(s: EngineState, before: number[]): void {
 }
 
 // The match ends once one player is ahead of everyone with WINNING_STACK or
-// more, which in a freeze-out is every chip, or when seat 0 busts in one.
-function checkMatch(s: EngineState, refill: boolean): void {
+// more, which in a freezeout is every chip, or when seat 0 busts in one.
+function checkMatch(s: EngineState, rebuys: boolean): void {
   const stacks = s.players.map((p) => p.stack);
   const top = Math.max(...stacks);
   const won = top >= WINNING_STACK && stacks.filter((x) => x === top).length === 1;
-  if (!refill && won !== stacks.filter((x) => x > 0).length < 2) fail("won without every chip", s);
-  const over = won || (!refill && stacks[0] === 0);
+  if (!rebuys && won !== stacks.filter((x) => x > 0).length < 2) fail("won without every chip", s);
+  const over = won || (!rebuys && stacks[0] === 0);
   if ((s.phase === "match-over") !== over) fail(`phase ${s.phase} with stacks ${stacks.join(", ")}`, s);
 }
 
 // Everyone is a bot here, so the "human" seat is played by the random bot
-// too (the engine still ends a freeze-out if seat 0 busts, like the real game).
-function simulate(refill: boolean): void {
-  const newMatch = () => ({ ...createTable(), refill });
+// too (the engine still ends a freezeout if seat 0 busts, like the real game).
+function simulate(rebuys: boolean): void {
+  const newMatch = () => ({ ...createTable(), rebuys });
   let s = newMatch();
   let total = SEATS * STARTING_STACK;
   let maxTotal = total;
   let matches = 1;
-  let refills = 0;
+  let rebought = 0;
   let showdowns = 0;
   let splits = 0;
   let returned = 0;
@@ -93,8 +93,8 @@ function simulate(refill: boolean): void {
       matches++;
     }
     const before = s.players.map((p) => {
-      if (p.stack > 0 || !refill) return p.stack;
-      refills++;
+      if (p.stack > 0 || !rebuys) return p.stack;
+      rebought++;
       total += STARTING_STACK;
       return STARTING_STACK;
     });
@@ -120,7 +120,7 @@ function simulate(refill: boolean): void {
       fail(`hand ended in phase ${s.phase}`, s);
     }
     checkResult(s, before);
-    checkMatch(s, refill);
+    checkMatch(s, rebuys);
     if (s.results?.reveal) showdowns++;
     if (s.results?.split) splits++;
     if (s.log.some((l) => l.includes("(not called)"))) returned++;
@@ -128,10 +128,10 @@ function simulate(refill: boolean): void {
   }
 
   console.log(
-    `OK, ${refill ? "refills" : "freeze-out"}: ${HANDS} hands, ${matches} matches, ${showdowns} showdowns ` +
+    `OK, ${rebuys ? "rebuys" : "freezeout"}: ${HANDS} hands, ${matches} matches, ${showdowns} showdowns ` +
       `(${splits} split with no one ahead), ${returned} with chips handed back, ` +
       `longest hand ${maxSteps} steps; ` +
-      (refill ? `${refills} refills, up to ${maxTotal} chips in play.` : `chips always ${total}.`),
+      (rebuys ? `${rebought} rebuys, up to ${maxTotal} chips in play.` : `chips always ${total}.`),
   );
 }
 

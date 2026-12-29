@@ -2,25 +2,25 @@ import { STARTING_STACK, WINNING_STACK } from "../engine/game";
 import { dollars } from "../money";
 import { useSetting } from "./store";
 
-// The match's format: whether busted players are refilled or, in a
-// freeze-out, sit out.
+// The match's format: whether busted players rebuy or, in a freezeout, are
+// out.
 export default function MatchSection() {
-  const [refill, setRefill] = useSetting("refillBusted");
+  const [autoRebuy, setAutoRebuy] = useSetting("autoRebuy");
   return (
     <>
       <div className="setting-row">
-        <span id="refill-busted-label">Refill busted players</span>
+        <span id="auto-rebuy-label">Auto-rebuy</span>
         <button
           className="switch"
           role="switch"
-          aria-checked={refill}
-          aria-labelledby="refill-busted-label"
-          aria-describedby="refill-busted-note"
-          onClick={() => setRefill(!refill)}
+          aria-checked={autoRebuy}
+          aria-labelledby="auto-rebuy-label"
+          aria-describedby="auto-rebuy-note"
+          onClick={() => setAutoRebuy(!autoRebuy)}
         />
       </div>
-      <p id="refill-busted-note" className="setting-note">
-        Anyone who's out of chips, you included, gets a full {dollars(STARTING_STACK)} for the next hand, and the first player to reach {dollars(WINNING_STACK)} wins. Off, it's a freeze-out: busted players sit out, and the match is over if you bust.
+      <p id="auto-rebuy-note" className="setting-note">
+        Anyone who busts, you included, rebuys for a full {dollars(STARTING_STACK)} before the next hand, and the first player to reach {dollars(WINNING_STACK)} wins. Off, it's a freezeout: anyone who busts is out, and if that's you, the match is over.
       </p>
     </>
   );

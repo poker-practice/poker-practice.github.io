@@ -15,15 +15,15 @@ export interface Settings {
    *  it has decided. It paces the table (hooks/advance.ts), not how the bots
    *  play, so it isn't in botSettings(). */
   minThinkSeconds: number;
-  /** The match's format (engine/game.ts, EngineState.refill): a busted player
-   *  gets a full stack for the next hand; off, it's a freeze-out. */
-  refillBusted: boolean;
+  /** The match's format (engine/game.ts, EngineState.rebuys): a busted player
+   *  rebuys for a full stack before the next hand; off, it's a freezeout. */
+  autoRebuy: boolean;
   /** The daily streak's flame on the table (src/streak). Hidden, the streak
    *  still counts. */
   showStreak: boolean;
 }
 
-export const DEFAULTS: Settings = { showCards: false, minThinkSeconds: 0, refillBusted: false, showStreak: true };
+export const DEFAULTS: Settings = { showCards: false, minThinkSeconds: 0, autoRebuy: false, showStreak: true };
 
 export const MAX_THINK_SECONDS = 999;
 
@@ -51,6 +51,8 @@ export function parse(text: string | null, oldShowCards: string | null = null): 
     const saved: unknown = JSON.parse(text);
     if (saved && typeof saved === "object") {
       const record = saved as Record<string, unknown>;
+      // Saved under another name when it was new (2026-12-29).
+      record.autoRebuy ??= record.refillBusted;
       for (const key of Object.keys(DEFAULTS) as (keyof Settings)[]) {
         if (typeof record[key] === typeof DEFAULTS[key]) (out as unknown as Record<string, unknown>)[key] = record[key];
       }

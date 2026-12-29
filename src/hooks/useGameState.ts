@@ -44,7 +44,7 @@ export function useGameState(): {
   thinking: Thinking | null;
   engineError: string | null;
 } {
-  const [engine, setEngine] = useState<EngineState>(() => loadTable(getSettings().refillBusted));
+  const [engine, setEngine] = useState<EngineState>(() => loadTable(getSettings().autoRebuy));
   const [busy, setBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [thinking, setThinking] = useState<Thinking | null>(null);
@@ -89,7 +89,7 @@ export function useGameState(): {
           onThink: (t) => current() && setThinking(t),
           cancelled: () => !current(),
           minThinkMs: () => getSettings().minThinkSeconds * 1000,
-          refill: () => getSettings().refillBusted,
+          rebuys: () => getSettings().autoRebuy,
         });
       } catch (err) {
         if (!current()) return;
@@ -106,7 +106,7 @@ export function useGameState(): {
   const dealHand = useCallback(() => {
     const s = engineRef.current;
     if (busy || engineError || (s.phase !== "waiting" && s.phase !== "hand-over")) return;
-    const next = startHand({ ...s, refill: getSettings().refillBusted });
+    const next = startHand({ ...s, rebuys: getSettings().autoRebuy });
     if (next.phase === "betting") bots.warm(next);
     void run(next);
   }, [busy, engineError, run]);

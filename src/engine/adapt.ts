@@ -134,8 +134,8 @@ export function toGameState(s: EngineState): GameState {
 function gameOverMessage(s: EngineState): string | null {
   if (s.phase !== "match-over") return null;
   const me = s.players.find((p) => p.isHuman);
-  // With refills, busting isn't what ended it: someone won.
-  if (!s.refill && me && me.stack === 0) return "You busted — game over";
+  // With rebuys, busting isn't what ended it: someone won.
+  if (!s.rebuys && me && me.stack === 0) return "You busted — game over";
   const winner = matchWinner(s);
   if (!winner) return "Game over";
   return winner.isHuman ? "You win the match!" : `${winner.name} wins the match`;

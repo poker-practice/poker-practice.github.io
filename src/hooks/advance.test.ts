@@ -21,8 +21,8 @@ function fakeBot(opts: { delay?: number; live?: boolean; failAt?: number } = {})
 }
 
 // `pace` can be changed while it runs: the minimum thinking time (ms),
-// whether a newer run took over, and whether busted players are refilled.
-function run(bot: Bot, start = startHand(createTable()), pace: { min: number; cancelled: boolean; refill?: boolean } = { min: 0, cancelled: false }) {
+// whether a newer run took over, and whether busted players rebuy.
+function run(bot: Bot, start = startHand(createTable()), pace: { min: number; cancelled: boolean; rebuys?: boolean } = { min: 0, cancelled: false }) {
   const states: EngineState[] = [];
   const times: number[] = []; // when each state came, from the start
   const thinks: (Thinking | null)[] = [];
@@ -35,7 +35,7 @@ function run(bot: Bot, start = startHand(createTable()), pace: { min: number; ca
     onThink: (t) => thinks.push(t),
     cancelled: () => pace.cancelled,
     minThinkMs: () => pace.min,
-    refill: () => pace.refill ?? false,
+    rebuys: () => pace.rebuys ?? false,
   });
   return { done, states, times, thinks, pace };
 }
@@ -116,7 +116,7 @@ describe('advance', () => {
   });
 });
 
-describe('refills', () => {
+describe('rebuys', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
@@ -127,9 +127,9 @@ describe('refills', () => {
     const allin = async (before: boolean, after: boolean) => {
       const dealt = run(brian, startHand(createTable(), createDeck()));
       await vi.runAllTimersAsync();
-      const r = run(brian, applyAction(await dealt.done, { type: 'allin' }), { min: 2000, cancelled: false, refill: before });
+      const r = run(brian, applyAction(await dealt.done, { type: 'allin' }), { min: 2000, cancelled: false, rebuys: before });
       await vi.advanceTimersByTimeAsync(1000); // Amy is up; Brian hasn't called yet
-      r.pace.refill = after;
+      r.pace.rebuys = after;
       await vi.runAllTimersAsync();
       const end = await r.done;
       expect(end.players.map((p) => p.stack)).toEqual([0, 199, 401, 200, 200, 200]);

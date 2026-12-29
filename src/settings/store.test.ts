@@ -35,12 +35,20 @@ describe("parse", () => {
   });
 });
 
-describe("refillBusted", () => {
-  it("is off (a freeze-out) unless turned on", () => {
-    expect(DEFAULTS.refillBusted).toBe(false);
-    expect(parse(JSON.stringify({ showCards: true, minThinkSeconds: 2 })).refillBusted).toBe(false);
-    expect(parse(JSON.stringify({ refillBusted: true })).refillBusted).toBe(true);
-    expect(parse(JSON.stringify({ refillBusted: 1 })).refillBusted).toBe(false);
+describe("autoRebuy", () => {
+  it("is off (a freezeout) unless turned on", () => {
+    expect(DEFAULTS.autoRebuy).toBe(false);
+    expect(parse(JSON.stringify({ showCards: true, minThinkSeconds: 2 })).autoRebuy).toBe(false);
+    expect(parse(JSON.stringify({ autoRebuy: true })).autoRebuy).toBe(true);
+    expect(parse(JSON.stringify({ autoRebuy: 1 })).autoRebuy).toBe(false);
+  });
+
+  it("is still on if it was turned on under its first name", () => {
+    expect(parse(JSON.stringify({ ...DEFAULTS, autoRebuy: undefined, refillBusted: true }))).toEqual({ ...DEFAULTS, autoRebuy: true });
+    expect(parse(JSON.stringify({ refillBusted: false })).autoRebuy).toBe(false);
+    expect(parse(JSON.stringify({ refillBusted: 1 })).autoRebuy).toBe(false);
+    // Changed since: the new name counts.
+    expect(parse(JSON.stringify({ autoRebuy: false, refillBusted: true })).autoRebuy).toBe(false);
   });
 });
 

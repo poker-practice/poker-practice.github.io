@@ -18,8 +18,8 @@ const save = (stacks: unknown, button: unknown = 2, handNumber: unknown = 7) =>
   saved.set('6max-match', JSON.stringify({ stacks, button, handNumber }));
 const seats = (s: EngineState) => s.players.map((p) => p.stack);
 /** The table loaded, or null for a new match. */
-function load(refill: boolean): EngineState | null {
-  const s = loadTable(refill);
+function load(rebuys: boolean): EngineState | null {
+  const s = loadTable(rebuys);
   expect(s.phase).toBe('waiting');
   if (s.handNumber > 0) return s;
   expect(s).toEqual(createTable());
@@ -47,20 +47,20 @@ describe('the saved match', () => {
     expect(saved.size).toBe(0);
   });
 
-  it('keeps the chips refills added, with refills on or off since', () => {
+  it('keeps the chips rebuys added, with rebuys on or off since', () => {
     saveTable(after([1150, 250, 200, 600, 199, 1]));
-    for (const refill of [true, false]) expect(seats(load(refill)!)).toEqual([1150, 250, 200, 600, 199, 1]);
+    for (const rebuys of [true, false]) expect(seats(load(rebuys)!)).toEqual([1150, 250, 200, 600, 199, 1]);
   });
 
-  it('has the busted back with refills on: you, and bots already out', () => {
+  it('has the busted back in with rebuys on: you, and bots already out', () => {
     saveTable(after([0, 400, 0, 600, 200, 200]));
     const s = load(true)!;
     expect(seats(s)).toEqual([200, 400, 200, 600, 200, 200]);
     expect(s.players.every((p) => p.status === 'active')).toBe(true);
-    // Refilled once: dealing gives no one more.
-    const chips = startHand({ ...s, refill: true }).players.map((p) => p.stack + p.commit);
+    // They rebuy once: dealing gives no one more.
+    const chips = startHand({ ...s, rebuys: true }).players.map((p) => p.stack + p.commit);
     expect(chips).toEqual([200, 400, 200, 600, 200, 200]);
-    // In a freeze-out, your bust ended that match.
+    // In a freezeout, your bust ended that match.
     expect(load(false)).toBe(null);
   });
 
@@ -91,7 +91,7 @@ describe('the saved match', () => {
     ];
     for (const args of bad) {
       save(...args);
-      for (const refill of [true, false]) expect(load(refill), JSON.stringify(args)).toBe(null);
+      for (const rebuys of [true, false]) expect(load(rebuys), JSON.stringify(args)).toBe(null);
     }
     saved.set('6max-match', '{oops');
     expect(load(true)).toBe(null);
