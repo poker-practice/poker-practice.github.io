@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { describeTurnTimes } from "./turnTimes";
 
 describe("describeTurnTimes", () => {
-  it("gives the average of the two times in whole seconds", () => {
-    expect(describeTurnTimes({ fullTable: 3100, headsUp: 7600 })).toBe("Takes about 5 seconds per decision on this device.");
-    expect(describeTurnTimes({ fullTable: 1200, headsUp: 2700 })).toBe("Takes about 2 seconds per decision on this device.");
+  it("gives the longer of the two times in whole seconds", () => {
+    expect(describeTurnTimes({ fullTable: 3100, headsUp: 7600 })).toBe("Takes about 8 seconds per decision on this device.");
+    expect(describeTurnTimes({ fullTable: 1200, headsUp: 2700 })).toBe("Takes about 3 seconds per decision on this device.");
   });
 
   it("says at least a second", () => {

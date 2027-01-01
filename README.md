@@ -127,8 +127,8 @@ thread:
    on the turn; what you bet is solved as you bet it, whatever the size. On a
    laptop a decision takes about 3 s with a full table and 8 s with two players
    left, who play far more hands. Settings times two typical decisions on your
-   device (`turn-time.ts`) and shows their average. The river is then solved from the ranges the turn's
-   solve leads to.
+   device (`turn-time.ts`) and shows the longer. The river is then solved from
+   the ranges the turn's solve leads to.
 
 The strategy (34 GB) and card-group tables (7.7 GB) can't ship with the app.
 They are cut into small zstd pieces, packed into content-named files in a
