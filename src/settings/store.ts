@@ -15,6 +15,9 @@ export interface Settings {
    *  it has decided. It paces the table (hooks/advance.ts), not how the bots
    *  play, so it isn't in botSettings(). */
   minThinkSeconds: number;
+  /** The bots solve turn decisions live, as they do the river's (bot/live.ts).
+   *  Stronger, and each takes a few seconds. */
+  liveTurn: boolean;
   /** The match's format (engine/game.ts, EngineState.rebuys): a busted player
    *  rebuys for a full stack before the next hand; off, it's a freezeout. */
   autoRebuy: boolean;
@@ -23,7 +26,7 @@ export interface Settings {
   showStreak: boolean;
 }
 
-export const DEFAULTS: Settings = { showCards: false, minThinkSeconds: 0, autoRebuy: false, showStreak: true };
+export const DEFAULTS: Settings = { showCards: false, minThinkSeconds: 0, liveTurn: false, autoRebuy: false, showStreak: true };
 
 export const MAX_THINK_SECONDS = 999;
 
@@ -123,5 +126,6 @@ export function useSetting<K extends keyof Settings>(key: K): [Settings[K], (val
 
 /** The settings the bots play by, sent with every decision. */
 export function botSettings(): BotSettings {
-  return {};
+  const { liveTurn } = getSettings();
+  return { liveTurn };
 }

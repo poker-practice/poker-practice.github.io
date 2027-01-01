@@ -9,5 +9,5 @@ fn main() {
     std::io::stdin().read_to_string(&mut json).unwrap();
     let bytes = std::fs::read(std::env::args().nth(1).expect("ranges file")).unwrap();
     let ranges: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-    println!("{}", river_solver::solve_json(&mut Default::default(), &json, &ranges));
+    println!("{}", live_solver::solve_json(&mut Default::default(), &json, &ranges));
 }

@@ -14,7 +14,7 @@ function publicFiles(dir: string, prefix = ""): string[] {
 
 // Writes dist/sw.js (tools/service-worker.js) with this build's version and
 // the files the app needs offline: the game page, its scripts (the bot
-// worker and the river solver among them), styles, fonts and icons.
+// worker and the live solver among them), styles, fonts and icons.
 function serviceWorker(): Plugin {
   return {
     name: "service-worker",

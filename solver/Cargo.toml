@@ -1,8 +1,8 @@
 [package]
-name = "river_solver"
+name = "live_solver"
 version = "0.1.0"
 edition = "2021"
-description = "Live river solving for the poker-practice bots, compiled to WebAssembly. A trimmed, independent copy of the 6-max engine's live solver (~/Code/6-max-poker-ai-engine/cfr)."
+description = "Live turn and river solving for the poker-practice bots, compiled to WebAssembly. A trimmed, independent copy of the 6-max engine's live solver (~/Code/6-max-poker-ai-engine/cfr)."
 publish = false
 
 [lib]

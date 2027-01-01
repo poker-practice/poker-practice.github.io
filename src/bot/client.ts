@@ -3,9 +3,10 @@
 // bot worker and gets its move back.
 //
 //   await bestMove(state)   // -> an Action for state.toAct (or a BotError)
-//   isLiveSolve(state)      // the move is a river solve (the bar shows at once)
+//   isLiveSolve(state)      // the move is solved live (the bar shows at once)
 //   warm(state)             // a street was dealt: fetch what the bots need
 //   newMatch()              // New Game: later hands get new ids
+//   await turnTimes()       // how long a live turn decision takes here
 //   shutdown()              // this tab stops playing: stop the worker
 import type { Action, EngineState } from '../engine/game';
 import { MANIFEST } from './data-version';
@@ -15,6 +16,7 @@ import type { ErrorKind, OfflineEvent, OfflineStatus, Reply, Request, WireView }
 import { replay } from './replay';
 import { parseCard } from './cards';
 import { fnv1a64 } from './rng';
+import type { TurnTimes } from './turn-time';
 import { botSettings } from '../settings/store';
 
 export class BotError extends Error {
@@ -99,13 +101,15 @@ function wireView(s: EngineState): WireView {
   };
 }
 
-/** The bot to act's decision is solved live (river, just it and the human). */
+/** The bot to act's decision is solved live (just it and the human, on the
+ *  river, or on the turn if the player has turned that on). */
 export function isLiveSolve(s: EngineState): boolean {
-  if (s.street !== 'river' || s.phase !== 'betting') return false;
+  const { liveTurn } = botSettings();
+  if (s.phase !== 'betting' || (s.street !== 'river' && s.street !== 'turn')) return false;
   const w = wireView(s);
   const v = { ...w, hole: [parseCard(w.hole[0]), parseCard(w.hole[1])] as [number, number], board: w.board.map(parseCard), seed: fnv1a64(w.handId) };
   try {
-    return liveSeats(v, replay(v)) !== null;
+    return liveSeats(v, replay(v), liveTurn) !== null;
   } catch {
     return false;
   }
@@ -116,15 +120,32 @@ export function isLiveSolve(s: EngineState): boolean {
 export async function bestMove(s: EngineState): Promise<Action> {
   const r = await call({ kind: 'decide', view: wireView(s), settings: botSettings() });
   if (!r.ok) throw new BotError(r.error.kind, r.error.message);
-  if (r.liveError) console.warn(`river solve failed, played from the table: ${r.liveError}`);
+  if (r.liveError) console.warn(`not solved live, played from the table: ${r.liveError}`);
   return r.action!;
 }
 
 /** A street was dealt (or a hand began): fetch what the bots will need. */
 export function warm(s: EngineState): void {
   const human = humanSeat(s);
-  const solver = s.street === 'river' && human !== null && s.players[human].status === 'active';
+  const live = s.street === 'river' || (s.street === 'turn' && botSettings().liveTurn);
+  const solver = live && human !== null && s.players[human].status === 'active';
   call({ kind: 'warm', board: s.community.map((c) => c.id), solver }).catch(() => {});
+}
+
+let times: Promise<TurnTimes> | null = null;
+
+/** How long a turn decision takes to solve live on this device (timed the
+ *  first time it's asked for, which takes a second or so). */
+export function turnTimes(): Promise<TurnTimes> {
+  if (!times) {
+    times = call({ kind: 'timeTurn' }).then((r) => {
+      if (!r.ok) throw new BotError(r.error.kind, r.error.message);
+      return r.turnTimes!;
+    });
+    // A failure is tried again next time.
+    times.catch(() => (times = null));
+  }
+  return times;
 }
 
 // --- offline -----------------------------------------------------------------

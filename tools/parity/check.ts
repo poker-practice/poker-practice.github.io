@@ -15,7 +15,7 @@ import { gunzipSync } from 'node:zlib';
 import { parseCard } from '../../src/bot/cards';
 import { ExportData, type Source } from '../../src/bot/data';
 import type { Manifest } from '../../src/bot/format';
-import { liveRanges, liveSeats, RiverSolver } from '../../src/bot/live';
+import { liveRanges, liveSeats, LiveSolver } from '../../src/bot/live';
 import { replay, type HistKind, type View } from '../../src/bot/replay';
 import { fnv1a64 } from '../../src/bot/rng';
 import { tableDecide } from '../../src/bot/table';
@@ -50,8 +50,8 @@ const urlSource: Source = {
 };
 const data = new ExportData(manifest, url ? urlSource : fileSource, 256 << 20);
 
-const wasm = readFileSync(new URL('../../src/bot/generated/river_solver.wasm', import.meta.url));
-const solver = new RiverSolver((await WebAssembly.instantiate(wasm, {})).instance);
+const wasm = readFileSync(new URL('../../src/bot/generated/live_solver.wasm', import.meta.url));
+const solver = new LiveSolver((await WebAssembly.instantiate(wasm, {})).instance);
 
 type Box = Record<string, unknown> & {
   options: { label: string; action: string; prob: number }[];
@@ -109,7 +109,7 @@ for (const [i, { request: r, debug: box }] of corpus.entries()) {
         continue;
       }
       const rg = await liveRanges(v, s, seats, data);
-      const a = solver.solve(v, rg.bot, rg.human);
+      const a = solver.river(v, rg);
       if (box.live_error) {
         if (!a.error) fail('live: the box failed to solve, the browser solved', `${where}: ${box.live_error}`);
         // Both fall back to the table: compared below.

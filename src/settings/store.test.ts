@@ -52,6 +52,15 @@ describe("autoRebuy", () => {
   });
 });
 
+describe("liveTurn", () => {
+  it("is off unless turned on", () => {
+    expect(DEFAULTS.liveTurn).toBe(false);
+    expect(parse(JSON.stringify({ showCards: true, minThinkSeconds: 2 })).liveTurn).toBe(false);
+    expect(parse(JSON.stringify({ liveTurn: true })).liveTurn).toBe(true);
+    expect(parse(JSON.stringify({ liveTurn: "on" })).liveTurn).toBe(false);
+  });
+});
+
 describe("showStreak", () => {
   it("is on unless turned off", () => {
     expect(DEFAULTS.showStreak).toBe(true);
@@ -116,8 +125,11 @@ describe("settings store", () => {
     expect(store.getSettings().showCards).toBe(true);
   });
 
-  it("sends the bots no settings yet", async () => {
+  it("sends the bots the settings they play by", async () => {
     const store = await import("./store");
-    expect(store.botSettings()).toEqual({});
+    expect(store.botSettings()).toEqual({ liveTurn: false });
+    store.setSetting("liveTurn", true);
+    store.setSetting("minThinkSeconds", 3);
+    expect(store.botSettings()).toEqual({ liveTurn: true });
   });
 });

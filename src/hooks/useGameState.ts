@@ -3,7 +3,7 @@ import type { BetAction, GameState } from "../types";
 import { createTable, startHand, applyAction } from "../engine/game";
 import type { EngineState } from "../engine/game";
 import { loadTable, saveTable } from "../engine/saved";
-// The bots' engine: the CFR strategy and river solver, in a worker
+// The bots' engine: the CFR strategy and live solver, in a worker
 // (engine/random.ts is the original random bot, no longer used).
 import * as bots from "../bot/client";
 import { BotError } from "../bot/client";

@@ -1,16 +1,17 @@
-// The bots' worker: the TypeScript engine, the WebAssembly river solver and
-// the data reader, off the main thread (client.ts talks to it).
-import wasmUrl from './generated/river_solver.wasm?url';
+// The bots' worker: the TypeScript engine, the WebAssembly solver and the
+// data reader, off the main thread (client.ts talks to it).
+import wasmUrl from './generated/live_solver.wasm?url';
 import { parseCard } from './cards';
 import { CorruptPiece, ExportData, type Source } from './data';
 import { DataError, decide, type Solvers } from './engine';
 import type { Manifest } from './format';
-import { RiverSolver } from './live';
+import { LiveSolver } from './live';
 import { fetchData, networkSource } from './network';
 import { OfflineStore } from './offline';
 import type { ErrorKind, OfflineEvent, Reply, Request, WireView } from './protocol';
 import type { View } from './replay';
 import { fnv1a64 } from './rng';
+import { timeTurn } from './turn-time';
 
 const post = (m: Reply | OfflineEvent) => (self as DedicatedWorkerGlobalScope).postMessage(m);
 
@@ -64,17 +65,17 @@ function getData(): Promise<ExportData> {
   return data;
 }
 
-async function loadSolver(): Promise<RiverSolver> {
+async function loadSolver(): Promise<LiveSolver> {
   try {
     const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {});
-    return new RiverSolver(instance);
+    return new LiveSolver(instance);
   } catch {
     const bytes = await (await fetch(wasmUrl)).arrayBuffer();
-    return new RiverSolver((await WebAssembly.instantiate(bytes, {})).instance);
+    return new LiveSolver((await WebAssembly.instantiate(bytes, {})).instance);
   }
 }
 
-let solver: Promise<RiverSolver> | null = null;
+let solver: Promise<LiveSolver> | null = null;
 const solvers: Solvers = {
   get() {
     if (!solver) {
@@ -87,6 +88,18 @@ const solvers: Solvers = {
     solver = null;
   },
 };
+
+/** Lets the worker's other messages in (without a timer's delay). */
+function breathe(): Promise<void> {
+  return new Promise((done) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      done();
+    };
+    port2.postMessage(null);
+  });
+}
 
 function view(w: WireView): View {
   return {
@@ -118,19 +131,25 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
         post({ id: m.id, ok: true });
         return;
       case 'decide': {
-        // m.settings: the player's settings (none the bots read yet).
         const t0 = performance.now();
-        const d = await decide(view(m.view), await getData(), solvers);
+        const d = await decide(view(m.view), await getData(), solvers, { liveTurn: m.settings.liveTurn, pause: breathe });
         post({ id: m.id, ok: true, action: d.action, live: d.live, liveError: d.liveError, ms: performance.now() - t0 });
         return;
       }
       case 'warm': {
         // The board's card groups (one row for every bot), and the solver
-        // if a river may be solved.
+        // if this street may be solved live.
         const d = await getData();
         if (m.board.length >= 3) await d.groups(m.board.map(parseCard));
         if (m.solver) await solvers.get();
         post({ id: m.id, ok: true });
+        return;
+      }
+      case 'timeTurn': {
+        // On a solver of its own: the bots' keeps the solves of the hand
+        // being played.
+        const turnTimes = await timeTurn(await loadSolver(), breathe);
+        post({ id: m.id, ok: true, turnTimes });
         return;
       }
       case 'offlineStatus': {

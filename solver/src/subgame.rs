@@ -1,9 +1,10 @@
-//! The betting tree of a river solve: from the start of the river with the
-//! real pot and stacks, through the river's real actions so far (inserted at
-//! their real sizes when they aren't on the menu), to the end of the hand.
-//! Copied from the 6-max engine (cfr/sixmax_cfr/src/live/subgame.rs) and
-//! trimmed to the river (the engine also builds turn trees with a chance
-//! node for the river card).
+//! The betting tree of a live solve: from the start of the turn or river
+//! with the real pot and stacks, through the street's real actions so far
+//! (inserted at their real sizes when they aren't on the menu), to the end of
+//! the hand. Copied from the 6-max engine (cfr/sixmax_cfr/src/live/
+//! subgame.rs). A turn tree has one chance node per line that reaches the
+//! river, shared by all 48 river cards (the betting doesn't depend on the
+//! card; the solver keeps the river's regrets per card).
 //!
 //! Two players are left in the hand (`seats`, solver players 0 and 1); the
 //! others have folded or sit out, and the chips the folded ones put in are
@@ -105,15 +106,17 @@ struct Builder<'a> {
     g: Subgame,
     forced: &'a [HistAction],
     menu: &'a LiveMenu,
+    river_menu: LiveMenu,
     err: Option<String>,
 }
 
 /// The tree from `start` (a state at the start of a turn or river, betting
 /// open, exactly two players in the hand) with the street's real actions
-/// `forced` taken so far.
+/// `forced` taken so far. `menu` is the street's; the river of a turn tree
+/// has `LiveMenu::river_in_turn`.
 pub fn build(start: &State, forced: &[HistAction], menu: &LiveMenu) -> Result<Subgame, String> {
-    if start.phase != Phase::Betting || start.street != Street::River {
-        return Err(format!("river solves start on the river with betting open, not {:?} {:?}", start.street, start.phase));
+    if start.phase != Phase::Betting || !matches!(start.street, Street::Turn | Street::River) {
+        return Err(format!("live solves start on the turn or river with betting open, not {:?} {:?}", start.street, start.phase));
     }
     let seats = two_left(start).ok_or("live solves need exactly two players in the hand")?;
     let pot: i32 = start.players.iter().map(|p| p.commit).sum();
@@ -134,6 +137,7 @@ pub fn build(start: &State, forced: &[HistAction], menu: &LiveMenu) -> Result<Su
         },
         forced,
         menu,
+        river_menu: LiveMenu::river_in_turn(),
         err: None,
     };
     let root = b.decision(start.clone(), 0, Some(0), false);
@@ -175,7 +179,7 @@ impl Builder<'_> {
         let seat = s.to_act as usize;
         let q = self.g.player_of(seat).expect("one of the two players acts");
         let id = self.push(Kind::Decision(q as u8), river, &s);
-        let menu = self.menu;
+        let menu = if river { &self.river_menu } else { self.menu };
 
         let mut opts: Vec<Action> = Vec::new();
         if legal.can_fold {
@@ -254,7 +258,7 @@ impl Builder<'_> {
     }
 
     /// The node reached after an action.
-    fn after(&mut self, s: State, raises: u32, depth: Option<usize>, river: bool) -> u32 {
+    fn after(&mut self, mut s: State, raises: u32, depth: Option<usize>, river: bool) -> u32 {
         match s.phase {
             Phase::Betting => self.decision(s, raises, depth, river),
             Phase::StreetComplete => {
@@ -266,7 +270,17 @@ impl Builder<'_> {
                 if s.street == Street::River {
                     return self.push(Kind::Showdown, river, &s);
                 }
-                unreachable!("a river solve ends on the river")
+                // The turn is over: deal the river. Unless someone is all-in,
+                // the betting goes on there.
+                let id = self.push(Kind::Chance, false, &s);
+                let child = if [a, b].iter().any(|&i| s.players[i].status == Status::AllIn) {
+                    self.push(Kind::Showdown, true, &s)
+                } else {
+                    s.advance_street();
+                    self.decision(s, 0, None, true)
+                };
+                self.set_children(id, vec![(Action::new(ActionType::Check), (ActionType::Check, 0), child)]);
+                id
             }
             other => unreachable!("unexpected phase {other:?}"),
         }

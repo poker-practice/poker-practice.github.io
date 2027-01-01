@@ -8,7 +8,8 @@ The table UI and rules engine come from the `6-max-poker-ai-engine` project,
 and so do the bots: they play that project's trained **6-max CFR strategy**
 (release `strategy-v1`, card groups `g200`), entirely in the browser. On the
 river, when the pot is just one bot and you, the bot solves its decision on
-the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
+the spot (a WebAssembly solver), and on the turn too if you like. See
+[How the bots work](#how-the-bots-work).
 
 - **Bet sizing** with chips: a row of $1/$5/$25/$100 chips that add to the bet
   over a row that take chips off. The bet starts at the minimum raise; the
@@ -24,14 +25,18 @@ the spot (a WebAssembly solver). See [How the bots work](#how-the-bots-work).
   each bot takes at least that long to act, and the table holds for a second
   before each new card and before a showdown, so you can follow the hand. Once
   you fold, the rest plays at full speed.
+- **Live solving on the turn** (in Settings, off unless you turn it on): when
+  it's just you and one bot by the turn, the bot solves its turn decisions on
+  the spot, as it always does on the river. It plays better that way, and takes
+  a few seconds a decision; Settings says how long on your device.
 - **Auto-rebuy** (in Settings, off unless you turn it on): anyone who busts,
   you included, rebuys for a full $200 before the next hand, and the first
   player to reach $1,200 wins. Off, the match is a freezeout. See
   [Rules](#rules--setup).
 - **Settings** (the gear, top-right): offline mode, the bots' minimum
-  thinking time, auto-rebuy and the daily streak. Next to the gear,
-  offline mode shows the download's progress, then a green circle once the
-  data is saved.
+  thinking time, live solving on the turn, auto-rebuy and the daily streak.
+  Next to the gear, offline mode shows the download's progress, then a green
+  circle once the data is saved.
 - **One tab at a time**: the tab you opened last plays. The one it took over
   from says *Poker is open in another tab*, with **Play here**, and takes over
   by itself when the playing tab closes.
@@ -101,6 +106,14 @@ thread:
    river began, the bot's ranges and yours (as the strategy would have played
    the hand) go to a 400-iteration DCFR solve of the river
    (`solver/`, Rust compiled to WebAssembly, about 1.2 s on an iPhone 11).
+4. **Turn solve**, with *Live solving on the turn* on: the same from the turn
+   on, 150 iterations over the rest of the hand with every river card. The bot
+   can bet 33%, 75% or 150% of the pot or go all-in, the sizes its strategy has
+   on the turn; what you bet is solved as you bet it, whatever the size. On a
+   laptop a decision takes about 3 s with a full table and 8 s with two players
+   left, who play far more hands. Settings times two typical decisions on your
+   device (`turn-time.ts`). The river is then solved from the ranges the turn's
+   solve leads to.
 
 The strategy (34 GB) and card-group tables (7.7 GB) can't ship with the app.
 They are cut into small zstd pieces, packed into content-named files in a
@@ -109,7 +122,9 @@ decision fetches just the few pieces it needs (and the browser keeps them).
 
 The TypeScript engine is checked against the box's engine (`sixmax serve`)
 on a corpus of 5,300 spots (`tools/parity/`): table decisions match exactly,
-river solves within 1e-4.
+river solves within 1e-4. Turn solves are checked by the solver's own tests:
+what each line is worth against the rules engine, and how little a perfect
+opponent could win from the result.
 
 ### Offline mode
 
@@ -169,9 +184,9 @@ npm install
 npm run dev        # or: ./run-local.sh
 ```
 
-Building the river solver needs Rust (`solver/rust-toolchain.toml` pins the
-version and the `wasm32-unknown-unknown` target; `npm run dev` and
-`npm run build` build it first).
+Building the live solver needs Rust (`solver/rust-toolchain.toml` pins the
+version and the `wasm32-unknown-unknown` target; `npm run dev`,
+`npm run build` and `npm test` build it first).
 
 - `npm run build` type-checks and builds into `dist/`.
 - `npm test` runs the unit tests (vitest); `npm run test:solver` the solver's
@@ -203,7 +218,7 @@ scripts/
   simulate.ts           headless random-bot sanity check
   icon.svg              app icon art; render-icons.sh renders the PNGs
   build-solver.mjs      builds solver/ into src/bot/generated/
-solver/                 the river solver (Rust → WebAssembly)
+solver/                 the live solver, turn and river (Rust → WebAssembly)
 worker/                 the Cloudflare Worker serving the bots' data
 tools/
   raw/, export/         unpack, export, verify and upload the data
@@ -228,6 +243,7 @@ src/
     bot.worker.ts       the worker: engine, solver, data, offline download
     tree, replay, translate, table, live, engine
                         the engine, ported from the box
+    turn-time.ts        how long a turn solve takes on this device
     data, format, network, offline
                         reading the data: pieces, layout, R2, OPFS
   settings/
@@ -235,12 +251,14 @@ src/
     sections.ts         the Settings page's sections
     SettingsPage        the page (#settings), over the table
     OfflineSection      offline mode: the switch, progress, turning it off
-    BotsSection         the bots' minimum thinking time
+    BotsSection         the bots' minimum thinking time, live solving on
+                        the turn
     MatchSection        auto-rebuy, or a freezeout
     StreakSection       your streak and where it stands; the longest one;
                         Show streak
     useOffline.tsx      offline mode's state (shared), wake lock, service worker
     eta.ts              the download's time left
+    turnTimes.ts        a turn solve's time on this device, in words
   streak/
     streak.ts           the daily streak's rules: a finished hand counts the
                         day, two missed days are forgiven, the 16 flames

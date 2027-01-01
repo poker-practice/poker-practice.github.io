@@ -4,13 +4,14 @@ use rand::{Rng, SeedableRng};
 
 use crate::cards::{parse, Card};
 use crate::hand_eval::eval7;
+use crate::live::{eligible, Live, Request};
+use crate::menu::LiveMenu;
+use crate::replay::{replay, HistAction, View};
 use crate::rules::{Action, ActionType, Phase, State, Status, Street, SEATS};
-
 use crate::showdown::{hand, holes, mask, H};
 use crate::solver::Solver;
 use crate::subgame::{self, Kind, Node, Subgame};
-use crate::replay::HistAction;
-use crate::menu::LiveMenu;
+use crate::turn_solver::TurnSolver;
 
 fn card(s: &str) -> Card {
     parse(s).unwrap()
@@ -24,16 +25,13 @@ enum Do {
     To(i32),
 }
 
-/// A 6-handed hand (stacks `stack` chips each, seat 0 on the button)
-/// played by script until the start of `street`, with a shuffled deck.
-/// The default script leaves UTG and MP heads-up with dead money: UTG
-/// raises to 6, MP calls, CO/BTN/SB fold, BB calls; on the flop BB checks,
-/// UTG bets 10, MP calls, BB folds (dead: SB 1 + BB 6).
-fn scripted(street: Street, seed: u64, stack: i32, script: &[Do]) -> State {
+/// A 6-handed hand (seat 0 on the button) played by script until the start
+/// of `street`, with a shuffled deck; None if it has no betting.
+fn scripted(street: Street, seed: u64, stacks: [i32; SEATS], script: &[Do]) -> Option<State> {
     let mut rng = SmallRng::seed_from_u64(seed);
     let mut deck: Vec<Card> = (0..52).collect();
     deck.shuffle(&mut rng);
-    let mut s = State::new_table([stack; SEATS], None);
+    let mut s = State::new_table(stacks, None);
     s.start_hand(deck);
     let mut k = 0;
     loop {
@@ -51,19 +49,27 @@ fn scripted(street: Street, seed: u64, stack: i32, script: &[Do]) -> State {
             Phase::StreetComplete => {
                 s.advance_street();
                 if s.street == street && s.phase == Phase::Betting {
-                    return s;
+                    return Some(s);
                 }
             }
-            p => panic!("{p:?}"),
+            _ => return None,
         }
     }
 }
 
+/// Leaves UTG and MP heads-up with dead money: UTG raises to 6, MP calls,
+/// CO/BTN/SB fold, BB calls; on the flop BB checks, UTG bets 10, MP calls,
+/// BB folds (dead: SB 1 + BB 6).
 const DEAD_SCRIPT: [Do; 10] = [Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive, Do::Passive, Do::To(10), Do::Passive, Do::Fold];
 
 /// The default spot: UTG and MP heads-up on `street` with 7 chips dead.
 fn at_street(street: Street, seed: u64) -> State {
-    let s = scripted(street, seed, 400, &DEAD_SCRIPT);
+    with_stacks(street, seed, [400; SEATS])
+}
+
+/// The default spot with these stacks.
+fn with_stacks(street: Street, seed: u64, stacks: [i32; SEATS]) -> State {
+    let s = scripted(street, seed, stacks, &DEAD_SCRIPT).unwrap();
     assert_eq!(subgame::two_left(&s), Some([3, 4]));
     s
 }
@@ -72,13 +78,18 @@ fn at_street(street: Street, seed: u64) -> State {
 /// possible), used to make a blinds-only heads-up-ish spot: everyone but SB
 /// and BB folds preflop (no dead money).
 fn blinds_only(street: Street, seed: u64) -> State {
-    let s = scripted(street, seed, 400, &[Do::Fold, Do::Fold, Do::Fold, Do::Fold]);
+    let s = scripted(street, seed, [400; SEATS], &[Do::Fold, Do::Fold, Do::Fold, Do::Fold]).unwrap();
     assert_eq!(subgame::two_left(&s), Some([1, 2]));
     s
 }
 
 fn random_ranges(rng: &mut SmallRng) -> [Vec<f32>; 2] {
-    let mut r = || (0..H).map(|_| if rng.gen_bool(0.4) { 0.0 } else { rng.gen::<f32>() }).collect::<Vec<f32>>();
+    ranges_without(rng, 0.4)
+}
+
+/// Random weights, this share of them 0.
+fn ranges_without(rng: &mut SmallRng, share: f64) -> [Vec<f32>; 2] {
+    let mut r = || (0..H).map(|_| if rng.gen_bool(share) { 0.0 } else { rng.gen::<f32>() }).collect::<Vec<f32>>();
     [r(), r()]
 }
 
@@ -217,7 +228,7 @@ fn subgames_see_the_dead_money() {
     assert_eq!(g.pot, 39);
     assert_eq!(g.nodes[0].contrib, [16, 16]);
     // Three players in the hand: no subgame.
-    let three = scripted(Street::River, 1, 400, &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive]);
+    let three = scripted(Street::River, 1, [400; SEATS], &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive]).unwrap();
     assert!(subgame::build(&three, &[], &LiveMenu::river()).is_err());
 }
 
@@ -407,65 +418,190 @@ fn brute_br(g: &Subgame, s: &State, node: u32, p: usize, h: [Card; 2], ro: &[f64
     }
 }
 
-/// The river solver's game is the real game: each hand's best response to
-/// an untrained river solve (whose average strategy is uniformly random), from
-/// the solver and from an independent walk of the same tree that plays every
-/// action through the rules port and settles every hand by pot-share
-/// accounting with the dead money (`brute_br`). Covers the tree, fold and
-/// showdown payoffs, all-ins and card removal between the hands and the board.
+/// Each hand's strength on `s`'s board with every river card (on the river,
+/// with its own).
+fn strengths(s: &State) -> Vec<Vec<u32>> {
+    let (turn, river) = s.community.split_at(4);
+    (0..52u8)
+        .map(|c| {
+            if turn.contains(&c) || river.iter().any(|&r| r != c) {
+                return Vec::new();
+            }
+            let strength = |&[a, b]: &[Card; 2]| {
+                if a == c || b == c || turn.contains(&a) || turn.contains(&b) {
+                    0
+                } else {
+                    eval7(&[a, b, turn[0], turn[1], turn[2], turn[3], c])
+                }
+            };
+            holes().iter().map(strength).collect()
+        })
+        .collect()
+}
+
+/// The solver's game is the real game: `best`'s values (a player's best
+/// response to an untrained solve, whose average strategy is uniformly
+/// random) against an independent walk of the same tree that plays every
+/// action through the rules port, deals every river card and settles every
+/// hand by pot-share accounting with the dead money (`brute_br`). Covers the
+/// tree, fold and showdown payoffs, all-ins, and card removal between the
+/// hands, the river and the board.
+fn check_best_responses(name: &str, s: &State, g: &Subgame, ranges: &[Vec<f32>; 2], step: usize, mut best: impl FnMut(usize) -> Vec<f32>) {
+    let strength = strengths(s);
+    let ours: Vec<usize> = (0..H).filter(|&h| ranges[0][h] > 0.0 && ranges[1][h] > 0.0).step_by(step).collect();
+    assert!(ours.len() >= 8);
+    for p in 0..2 {
+        let br = best(p);
+        let ro: Vec<f64> = ranges[1 - p].iter().map(|&x| x as f64).collect();
+        let want: Vec<f64> = std::thread::scope(|t| {
+            let walks: Vec<_> = ours.iter().map(|&h| t.spawn({ let (ro, strength) = (&ro, &strength); move || brute_br(g, s, 0, p, holes()[h], ro, strength) })).collect();
+            walks.into_iter().map(|w| w.join().unwrap()).collect()
+        });
+        let scale = want.iter().fold(1.0f64, |m, x| m.max(x.abs()));
+        for (&h, &x) in ours.iter().zip(&want) {
+            let y = br[h] as f64;
+            assert!((x - y).abs() <= 1e-4 * scale, "{name} (dead {}) player {p} hand {h}: solver {y}, rules engine {x}", g.dead);
+        }
+    }
+}
+
 #[test]
 fn river_best_responses_match_the_rules_engine() {
     let spots = [at_street(Street::River, 3), blinds_only(Street::River, 5), at_street(Street::River, 9)];
     for (i, s) in spots.iter().enumerate() {
         let g = subgame::build(s, &[], &LiveMenu::river()).unwrap();
-        let mut rng = SmallRng::seed_from_u64(i as u64 + 40);
-        let mut ranges = random_ranges(&mut rng);
-        for r in ranges.iter_mut() {
-            mask(r, &s.community);
-        }
-        let river = s.community[4];
-        let strength: Vec<Vec<u32>> = (0..52u8)
-            .map(|c| {
-                if c != river {
-                    return Vec::new();
-                }
-                holes()
-                    .iter()
-                    .map(|&[a, b]| {
-                        if s.community.contains(&a) || s.community.contains(&b) {
-                            return 0;
-                        }
-                        let mut x = vec![a, b];
-                        x.extend_from_slice(&s.community);
-                        eval7(&x)
-                    })
-                    .collect()
-            })
-            .collect();
-        let ours: Vec<usize> = (0..H).filter(|&h| ranges[0][h] > 0.0 && ranges[1][h] > 0.0).step_by(37).collect();
-        assert!(ours.len() >= 8);
+        let mut ranges = random_ranges(&mut SmallRng::seed_from_u64(i as u64 + 40));
+        ranges.iter_mut().for_each(|r| mask(r, &s.community));
         let mut sv = Solver::new(&g, &s.community, ranges.clone(), vec![]);
-        for p in 0..2 {
-            let br = sv.best_response_values(p);
-            let ro: Vec<f64> = ranges[1 - p].iter().map(|&x| x as f64).collect();
-            let want: Vec<f64> = ours.iter().map(|&h| brute_br(&g, s, 0, p, holes()[h], &ro, &strength)).collect();
-            let scale = want.iter().fold(1.0f64, |m, x| m.max(x.abs()));
-            for (&h, &x) in ours.iter().zip(&want) {
-                let y = br[h] as f64;
-                assert!((x - y).abs() <= 1e-4 * scale, "spot {i} (dead {}) player {p} hand {h}: solver {y}, rules engine {x}", g.dead);
-            }
-        }
+        check_best_responses(&format!("river {i}"), s, &g, &ranges, 37, |p| sv.best_response_values(p));
     }
+}
+
+/// Turn trees too, with equal and uneven stacks (either player can put in
+/// more than the other has), and after an off-menu bet.
+#[test]
+fn turn_best_responses_match_the_rules_engine() {
+    let odd = |s: &State| vec![HistAction { seat: s.to_act as usize, kind: ActionType::Bet, to: 11 }];
+    let short = with_stacks(Street::Turn, 7, [400, 400, 400, 60, 130, 400]);
+    let shorter = with_stacks(Street::Turn, 9, [400, 400, 400, 130, 45, 400]);
+    let spots = [(at_street(Street::Turn, 3), vec![]), (blinds_only(Street::Turn, 5), vec![]), (short, vec![]), (shorter.clone(), vec![]), (shorter.clone(), odd(&shorter))];
+    for (i, (s, forced)) in spots.iter().enumerate() {
+        let build = || subgame::build(s, forced, &LiveMenu::turn()).unwrap();
+        let mut ranges = ranges_without(&mut SmallRng::seed_from_u64(i as u64 + 40), 0.6);
+        ranges.iter_mut().for_each(|r| mask(r, &s.community));
+        let mut sv = TurnSolver::new(build(), &s.community[..].try_into().unwrap(), &ranges, vec![], true);
+        check_best_responses(&format!("turn {i}"), s, &build(), &ranges, 17, |p| sv.best_response_values(p));
+    }
+}
+
+/// A turn solver for `s` after `forced`, ready to run.
+fn turn_solver(s: &State, forced: &[HistAction], ranges: &[Vec<f32>; 2], frozen: Vec<(u32, Vec<f32>)>, averages: bool) -> TurnSolver {
+    let g = subgame::build(s, forced, &LiveMenu::turn()).unwrap();
+    TurnSolver::new(g, &s.community[..].try_into().unwrap(), ranges, frozen, averages)
+}
+
+#[test]
+fn turn_solves_converge() {
+    let spots = [at_street(Street::Turn, 1), with_stacks(Street::Turn, 2, [400, 400, 400, 90, 260, 400]), with_stacks(Street::Turn, 4, [400, 400, 400, 260, 70, 400])];
+    for (i, s) in spots.iter().enumerate() {
+        let ranges = ranges_without(&mut SmallRng::seed_from_u64(i as u64), 0.85);
+        let mut sv = turn_solver(s, &[], &ranges, vec![], true);
+        let mut pct = |iterations| {
+            sv.run(iterations);
+            sv.exploitability() / sv.g.pot as f64 * 100.0
+        };
+        let (early, late) = (pct(20), pct(130));
+        eprintln!("turn {i}: {early:.2}% of the pot after 20 iterations, {late:.2}% after 150");
+        assert!(late < early / 4.0 && late < 1.5, "turn {i}: {early}% -> {late}%");
+        assert!(late > -0.01);
+    }
+}
+
+/// Run in parts, and without the river's averages (as the bots do), a solve
+/// gives the same strategies.
+#[test]
+fn turn_solves_can_be_run_in_parts() {
+    let s = at_street(Street::Turn, 6);
+    let ranges = ranges_without(&mut SmallRng::seed_from_u64(3), 0.9);
+    let (mut once, mut parts) = (turn_solver(&s, &[], &ranges, vec![], true), turn_solver(&s, &[], &ranges, vec![], false));
+    once.run(60);
+    for n in [1, 2, 50, 7] {
+        parts.run(n);
+    }
+    assert_eq!((once.iterations(), parts.iterations()), (60, 60));
+    let turn: Vec<u32> = (0..once.g.nodes.len() as u32).filter(|&i| !once.g.nodes[i as usize].river && matches!(once.g.nodes[i as usize].kind, Kind::Decision(_))).collect();
+    assert!(turn.len() > 10);
+    for i in turn {
+        assert_eq!(once.strategy(i), parts.strategy(i), "node {i}");
+    }
+}
+
+/// A frozen decision keeps its strategy, and the rest is solved against it.
+#[test]
+fn frozen_turn_decisions_stay_as_they_were_played() {
+    let s = at_street(Street::Turn, 8);
+    let ranges = ranges_without(&mut SmallRng::seed_from_u64(5), 0.9);
+    let free = turn_solver(&s, &[], &ranges, vec![], false);
+    // The first player always makes its biggest bet short of all-in.
+    let n = free.g.nodes[0].n as usize;
+    let mut fixed = vec![0f32; n * H];
+    fixed[(n - 2) * H..(n - 1) * H].fill(1.0);
+    let mut sv = turn_solver(&s, &[], &ranges, vec![(0, fixed.clone())], true);
+    sv.run(150);
+    let (kept, first) = (sv.strategy(0), if sv.g.nodes[0].kind == Kind::Decision(0) { 0 } else { 1 });
+    for h in (0..H).filter(|&h| ranges[first][h] > 0.0 && !holes()[h].iter().any(|c| s.community.contains(c))) {
+        assert!((0..n).all(|a| kept[a * H + h] == fixed[a * H + h]), "hand {h}");
+    }
+    let pct = sv.exploitability() / sv.g.pot as f64 * 100.0;
+    assert!(pct.abs() < 1.5, "{pct}% of the pot");
+}
+
+/// Trees of all kinds of stacks and betting: every one can be solved, and
+/// its strategies are strategies.
+#[test]
+fn turn_solves_of_random_hands_hold_up() {
+    let mut rng = SmallRng::seed_from_u64(21);
+    let mut solved = 0;
+    for seed in 0..4000 {
+        let stacks: [i32; SEATS] = std::array::from_fn(|_| if rng.gen_bool(0.3) { rng.gen_range(2..40) } else { rng.gen_range(40..800) });
+        let script: Vec<Do> = (0..14).map(|_| match rng.gen_range(0..10) { 0..=3 => Do::Fold, 4..=7 => Do::Passive, _ => Do::To(rng.gen_range(2..60)) }).collect();
+        let Some(s) = scripted(Street::Turn, seed, stacks, &script).filter(|s| subgame::two_left(s).is_some()) else { continue };
+        let first = s.to_act as usize;
+        let l = s.legal().unwrap();
+        // Half of them after a bet of any size.
+        let forced: Vec<HistAction> = if l.can_raise && rng.gen_bool(0.5) {
+            let mut t = s.clone();
+            t.apply(Action::to(ActionType::Bet, rng.gen_range(l.min_raise_to..=l.max_raise_to)));
+            let a = t.actions.last().unwrap();
+            vec![HistAction { seat: first, kind: a.kind, to: a.to }]
+        } else {
+            vec![]
+        };
+        let ranges = ranges_without(&mut rng, 0.97);
+        let mut sv = turn_solver(&s, &forced, &ranges, vec![], true);
+        sv.run(3);
+        let x = sv.exploitability();
+        assert!(x.is_finite() && x > -1e-3, "hand {seed}: exploitability {x}");
+        let n = sv.g.nodes[0].n as usize;
+        let st = sv.strategy(0);
+        for h in 0..H {
+            let total: f32 = (0..n).map(|a| st[a * H + h]).sum();
+            assert!((total - 1.0).abs() < 1e-4, "hand {seed}: strategy adds up to {total}");
+        }
+        solved += 1;
+    }
+    eprintln!("{solved} random turns solved");
+    assert!(solved > 100);
 }
 
 /// The bot's view of `s` (at the bot's turn): stacks before the blinds,
 /// its own cards, the board and the actions so far.
-fn view_of(s: &State, bot: usize, human: usize) -> crate::replay::View {
+fn view_of(s: &State, bot: usize, human: usize) -> View {
     let mut stacks = [0; SEATS];
     for (i, p) in s.players.iter().enumerate() {
         stacks[i] = p.stack + p.commit;
     }
-    crate::replay::View {
+    View {
         bot,
         button: s.button as usize,
         stacks,
@@ -476,59 +612,164 @@ fn view_of(s: &State, bot: usize, human: usize) -> crate::replay::View {
     }
 }
 
-fn request_for(s: &State, bot: usize, human: usize, seed: u64) -> crate::river::Request {
+fn request_for(s: &State, bot: usize, human: usize, seed: u64) -> Request {
+    request_without(s, bot, human, seed, 0.4)
+}
+
+/// A request whose ranges have this share of the hands at no weight.
+fn request_without(s: &State, bot: usize, human: usize, seed: u64, share: f64) -> Request {
     let mut rng = SmallRng::seed_from_u64(seed);
-    let [mut range_bot, range_human] = random_ranges(&mut rng);
+    let [mut range_bot, range_human] = ranges_without(&mut rng, share);
     let h = [s.players[bot].hole[0], s.players[bot].hole[1]];
     range_bot[hand(h)] = 0.7;
-    crate::river::Request { view: view_of(s, bot, human), seed, iterations: 200, range_bot, range_human }
+    Request { view: view_of(s, bot, human), seed, iterations: 200, range_bot, range_human }
 }
 
 /// A river line through the decision API: the bot (UTG) checks, the human
 /// (MP) bets an off-menu size, the bot answers. The second decision freezes
-/// the bot's check at the strategy of the first solve, which it takes from
-/// the cache or, from a cold cache, recomputes identically.
+/// the bot's check at the strategy of the first solve, which it still has
+/// or, starting afresh, recomputes identically.
 #[test]
 fn river_decisions_freeze_earlier_play_and_recompute_exactly() {
-    use crate::river::{decide, eligible, Cache};
     let mut s = at_street(Street::River, 11);
     let (bot, human) = (3, 4);
     assert_eq!(s.to_act as usize, bot);
-    let mut cache = Cache::default();
+    let mut live = Live::default();
     let t0 = std::time::Instant::now();
-    let first = decide(&mut cache, &request_for(&s, bot, human, 77)).unwrap();
+    let first = live.river(&request_for(&s, bot, human, 77)).unwrap();
     eprintln!("first river decision: {} ms native, {} nodes", t0.elapsed().as_millis(), first.decision_nodes);
     assert_eq!(first.solves, 1);
     assert!((first.probs.iter().sum::<f64>() - 1.0).abs() < 1e-4);
     assert_eq!(first.options[0].kind, ActionType::Check, "nothing to fold to");
     // Not eligible for the human's own decisions, or with three players.
-    assert!(eligible(&view_of(&s, bot, bot), &crate::replay::replay(&view_of(&s, bot, bot)).unwrap()).is_none());
+    assert!(eligible(&view_of(&s, bot, bot), &replay(&view_of(&s, bot, bot)).unwrap()).is_none());
 
     s.apply(Action::new(ActionType::Check));
     let odd = s.pot / 3 + 1;
     s.apply(Action::to(ActionType::Bet, odd));
     assert_eq!(s.to_act as usize, bot);
     let r = request_for(&s, bot, human, 77);
-    let warm = decide(&mut cache, &r).unwrap();
-    assert_eq!(warm.solves, 1, "the first solve came from the cache");
-    let mut cold_cache = Cache::default();
-    let cold = decide(&mut cold_cache, &r).unwrap();
+    let warm = live.river(&r).unwrap();
+    assert_eq!(warm.solves, 1, "the first solve was still there");
+    let cold = Live::default().river(&r).unwrap();
     assert_eq!(cold.solves, 2, "the first solve recomputed for the frozen check");
     assert_eq!(warm.probs, cold.probs);
     assert_eq!(warm.options, cold.options);
     assert_eq!(warm.options[0].kind, ActionType::Fold);
     // Other ranges are another solve.
-    let other = decide(&mut cache, &request_for(&s, bot, human, 78)).unwrap();
+    let other = live.river(&request_for(&s, bot, human, 78)).unwrap();
     assert_eq!(other.solves, 2);
+}
+
+/// A whole turn through the decision API, run in parts: the bot (UTG)
+/// checks, the human (MP) bets an off-menu size, the bot calls. The second
+/// decision freezes the bot's check, and the river gets the ranges that the
+/// two solves make of the turn: both as worked out here from the solver
+/// itself.
+#[test]
+fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
+    let (bot, human) = (3, 4);
+    let start = at_street(Street::Turn, 11);
+    let mut s = start.clone();
+    assert_eq!(s.to_act as usize, bot);
+    let request = |s: &State| request_without(s, bot, human, 77, 0.9);
+    let solve = |live: &mut Live, r: &Request| {
+        live.start_turn(r)?;
+        assert_eq!((live.run_turn(5), live.run_turn(25)), (5, 30));
+        live.finish_turn()
+    };
+    let mut live = Live::default();
+    assert_eq!(live.run_turn(1), 0, "nothing to run yet");
+    assert!(live.finish_turn().is_err());
+    let first = solve(&mut live, &request(&s)).unwrap();
+    assert_eq!((first.iterations, first.solves, first.exploitability_pct), (30, 1, None));
+    assert_eq!(first.options[0].kind, ActionType::Check);
+
+    s.apply(Action::new(ActionType::Check));
+    let odd = s.pot / 2 - 1;
+    s.apply(Action::to(ActionType::Bet, odd));
+    let r = request(&s);
+    let err = Live::default().start_turn(&r).unwrap_err();
+    assert!(err.contains("wasn't solved live"), "{err}");
+    let second = solve(&mut live, &r).unwrap();
+    let call = second.options.iter().position(|a| a.kind == ActionType::Call).unwrap();
+
+    // The same from the solver itself.
+    let mut root = [r.range_bot.clone(), r.range_human.clone()];
+    root.iter_mut().for_each(|x| mask(x, &start.community));
+    let mut one = turn_solver(&start, &[], &root, vec![], false);
+    one.run(30);
+    let forced: Vec<HistAction> = s.actions.iter().filter(|a| a.street == Street::Turn).map(|a| HistAction { seat: a.seat, kind: a.kind, to: a.to }).collect();
+    let mut two = turn_solver(&start, &forced, &root, vec![(0, one.strategy(0))], false);
+    two.run(30);
+    let h = hand(r.view.hole);
+    let probs = |sv: &TurnSolver, i: u32| -> Vec<f64> { (0..sv.g.nodes[i as usize].n as usize).map(|a| sv.strategy(i)[a * H + h] as f64).collect() };
+    assert_eq!(first.probs, probs(&one, 0));
+    let path = two.g.path.clone();
+    assert_eq!(second.probs, probs(&two, path[2]));
+
+    // The bot calls; the river comes.
+    s.apply(Action::new(ActionType::Call));
+    s.advance_street();
+    assert_eq!((s.street, s.to_act as usize), (Street::River, bot));
+    let v = view_of(&s, bot, human);
+    let [b, m] = live.after_turn(&v, 77).unwrap();
+    let edge = two.g.path_edges[1] as usize;
+    let (check, bet, called) = (two.strategy(path[0]), two.strategy(path[1]), two.strategy(path[2]));
+    for h in 0..H {
+        assert_eq!(b[h], root[0][h] * check[h] * called[call * H + h], "the bot's hand {h}");
+        assert_eq!(m[h], root[1][h] * bet[edge * H + h], "the human's hand {h}");
+    }
+    assert!((b[h] as f64 - 0.7 * first.probs[0] * second.probs[call]).abs() < 1e-6);
+    // Another hand, or a turn that wasn't all solved live, has none.
+    assert!(live.after_turn(&v, 78).is_none());
+    let mut partly = Live::default();
+    solve(&mut partly, &request(&start)).unwrap();
+    assert!(partly.after_turn(&v, 77).is_none());
+    // And the river is solved from them.
+    let river = live.river(&Request { view: v, seed: 77, iterations: 50, range_bot: b, range_human: m }).unwrap();
+    assert!((river.probs.iter().sum::<f64>() - 1.0).abs() < 1e-4);
+}
+
+/// Live decisions are on the turn and river, with just the bot and the human
+/// since the street began.
+#[test]
+fn only_turn_and_river_decisions_against_the_human_are_live() {
+    let seats = |s: &State, human| eligible(&view_of(s, 3, human), &replay(&view_of(s, 3, human)).unwrap());
+    for street in [Street::Turn, Street::River] {
+        let s = at_street(street, 2);
+        assert_eq!(seats(&s, 4), Some([3, 4]));
+        assert_eq!(seats(&s, 3), None, "the human's own decision");
+        assert_eq!(seats(&s, 0), None, "the human folded");
+    }
+    let mut live = Live::default();
+    let (turn, river) = (at_street(Street::Turn, 2), at_street(Street::River, 2));
+    assert!(live.start_turn(&request_for(&river, 3, 4, 1)).is_err());
+    assert!(live.river(&request_for(&turn, 3, 4, 1)).is_err());
+    // Three players saw the turn; one folds there.
+    let mut s = scripted(Street::Turn, 1, [400; SEATS], &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive]).unwrap();
+    s.apply(Action::new(ActionType::Check));
+    s.apply(Action::to(ActionType::Bet, 10));
+    s.apply(Action::new(ActionType::Call));
+    s.apply(Action::new(ActionType::Fold));
+    s.advance_street();
+    assert_eq!(subgame::two_left(&s), Some([3, 4]));
+    assert_eq!(seats(&s, 4), Some([3, 4]), "two are left from the river on");
+    assert!(live.after_turn(&view_of(&s, 3, 4), 1).is_none());
 }
 
 /// The C interface's JSON agrees with the Rust API.
 #[test]
 fn json_interface_round_trips() {
+    for street in [Street::Turn, Street::River] {
+        json_round_trip(&at_street(street, 12));
+    }
+}
+
+fn json_round_trip(s: &State) {
     use crate::cards::id;
-    let s = at_street(Street::River, 12);
     let (bot, human) = (3, 4);
-    let r = request_for(&s, bot, human, 5);
+    let r = Request { iterations: 40, ..request_without(s, bot, human, 5, 0.9) };
     let v = &r.view;
     let kind = |k: ActionType| format!("{k:?}").to_lowercase();
     let json = serde_json::json!({
@@ -546,8 +787,16 @@ fn json_interface_round_trips() {
     let mut ranges = r.range_bot.clone();
     ranges.extend_from_slice(&r.range_human);
     let out: serde_json::Value = serde_json::from_str(&crate::solve_json(&mut Default::default(), &json, &ranges)).unwrap();
-    let want = crate::river::decide(&mut Default::default(), &r).unwrap();
+    let mut live = Live::default();
+    let want = if s.street == Street::River {
+        live.river(&r).unwrap()
+    } else {
+        live.start_turn(&r).unwrap();
+        live.run_turn(r.iterations);
+        live.finish_turn().unwrap()
+    };
     assert!(out.get("error").is_none(), "{out}");
+    assert_eq!(out.get("exploitabilityPct").is_some(), s.street == Street::River);
     let opts = out["options"].as_array().unwrap();
     assert_eq!(opts.len(), want.options.len());
     for ((o, a), p) in opts.iter().zip(&want.options).zip(&want.probs) {

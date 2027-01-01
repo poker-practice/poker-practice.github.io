@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "build:solver": "node scripts/build-solver.mjs",
     "test": "vitest run",
+    "pretest": "npm run build:solver",
     "test:solver": "cd solver && cargo test --release",
     "simulate": "tsx scripts/simulate.ts",
     "icons": "bash scripts/render-icons.sh"

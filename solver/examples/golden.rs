@@ -5,10 +5,10 @@
 //! (cfr/sixmax_cfr/src/engine.rs); the generator is rand 0.8.8's SmallRng,
 //! the engine's.
 
+use live_solver::cards::{parse, Card};
+use live_solver::hand_eval::eval7;
 use rand::rngs::SmallRng;
 use rand::{Rng, RngCore, SeedableRng};
-use river_solver::cards::{parse, Card};
-use river_solver::hand_eval::eval7;
 use serde_json::json;
 
 fn fnv1a(s: &str) -> u64 {

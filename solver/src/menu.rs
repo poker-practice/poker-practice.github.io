@@ -1,6 +1,5 @@
-//! The river solve's betting menu (copied from the 6-max engine's
-//! `LiveMenu::river`, cfr/sixmax_cfr/src/menu.rs). Sizes are fractions of
-//! the pot after calling.
+//! The live solves' betting menus (from the 6-max engine's `LiveMenu`,
+//! cfr/sixmax_cfr/src/menu.rs). Sizes are fractions of the pot after calling.
 
 #[derive(Clone, Debug)]
 pub struct LiveMenu {
@@ -16,5 +15,17 @@ impl LiveMenu {
     /// A river solve: ¼ to 1½ pot, raises of a pot.
     pub fn river() -> LiveMenu {
         LiveMenu { bets: vec![0.25, 0.5, 0.75, 1.0, 1.5], raises: vec![1.0], max_raises: 3 }
+    }
+
+    /// A turn solve: the sizes the trained strategy has on the turn. (The
+    /// engine's own turn solves leave out the 1½ pot bet.)
+    pub fn turn() -> LiveMenu {
+        LiveMenu { bets: vec![0.33, 0.75, 1.5], raises: vec![1.0], max_raises: 2 }
+    }
+
+    /// The river inside a turn solve: there are 48 of them, so few sizes,
+    /// and all-in for the only raise.
+    pub fn river_in_turn() -> LiveMenu {
+        LiveMenu { bets: vec![0.5, 1.0], raises: vec![], max_raises: 2 }
     }
 }
