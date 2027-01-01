@@ -1,8 +1,8 @@
 // Live solving (the 6-max engine's `live` module): when the pot has been
 // just the bot and the human since the street began, the bot's decision is
 // solved on the spot by the WebAssembly solver (solver/), from both players'
-// ranges as the hand was played. River decisions always are; turn decisions,
-// which take a few seconds, when the player has turned that on.
+// ranges as the hand was played: on the turn, which takes a few seconds, and
+// on the river.
 import type { EngineState } from '../engine/game';
 import { DECK, HANDS } from './cards';
 import { stateAtStreet, streetStart, twoLeft, type View } from './replay';
@@ -12,10 +12,9 @@ import { tableRanges, type TableData } from './table';
 export const RIVER_ITERATIONS = 400;
 export const TURN_ITERATIONS = 150;
 
-/** The two seats if the decision is solved live, else null. `turn`: turn
- *  decisions are too. */
-export function liveSeats(v: View, s: EngineState, turn = false): [number, number] | null {
-  if (s.street !== 'river' && !(turn && s.street === 'turn')) return null;
+/** The two seats if the decision is solved live, else null. */
+export function liveSeats(v: View, s: EngineState): [number, number] | null {
+  if (s.street !== 'river' && s.street !== 'turn') return null;
   if (v.human === null || v.human === v.bot) return null;
   const seats = twoLeft(s);
   if (!seats || !seats.includes(v.bot) || !seats.includes(v.human)) return null;

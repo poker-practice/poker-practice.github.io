@@ -2,22 +2,17 @@
 // one JSON record, checked against DEFAULTS). Offline mode isn't one: whether
 // it is on is whether the data is saved (src/bot/offline.ts).
 //
-// A new setting: a field in Settings and DEFAULTS, a row in a section of the
-// Settings page (sections.ts), and, if the bots play by it, botSettings()
-// and BotSettings (src/bot/protocol.ts), read in the bot worker.
+// A new setting: a field in Settings and DEFAULTS, and a row in a section of
+// the Settings page (sections.ts).
 import { useCallback, useSyncExternalStore } from "react";
-import type { BotSettings } from "../bot/protocol";
 
 export interface Settings {
   /** The bots' cards face up (the Show cards button, on the table). */
   showCards: boolean;
   /** Each bot takes at least this many seconds to act; 0: it acts as soon as
    *  it has decided. It paces the table (hooks/advance.ts), not how the bots
-   *  play, so it isn't in botSettings(). */
+   *  play. */
   minThinkSeconds: number;
-  /** The bots solve turn decisions live, as they do the river's (bot/live.ts).
-   *  Stronger, and each takes a few seconds. */
-  liveTurn: boolean;
   /** The match's format (engine/game.ts, EngineState.rebuys): a busted player
    *  rebuys for a full stack before the next hand; off, it's a freezeout. */
   autoRebuy: boolean;
@@ -26,7 +21,7 @@ export interface Settings {
   showStreak: boolean;
 }
 
-export const DEFAULTS: Settings = { showCards: false, minThinkSeconds: 0, liveTurn: false, autoRebuy: false, showStreak: true };
+export const DEFAULTS: Settings = { showCards: false, minThinkSeconds: 0, autoRebuy: false, showStreak: true };
 
 export const MAX_THINK_SECONDS = 999;
 
@@ -122,10 +117,4 @@ export function useSetting<K extends keyof Settings>(key: K): [Settings[K], (val
   const value = useSyncExternalStore(subscribe, () => getSettings()[key]);
   const set = useCallback((v: Settings[K]) => setSetting(key, v), [key]);
   return [value, set];
-}
-
-/** The settings the bots play by, sent with every decision. */
-export function botSettings(): BotSettings {
-  const { liveTurn } = getSettings();
-  return { liveTurn };
 }

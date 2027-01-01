@@ -34,17 +34,15 @@ export interface Solvers {
 }
 
 export interface DecideOptions {
-  /** Turn decisions are solved live too. */
-  liveTurn?: boolean;
   /** Runs between the iterations of a turn solve, to let other work in. */
   pause?: () => Promise<void>;
   random?: () => number;
 }
 
 export async function decide(v: View, data: TableData, solvers: Solvers, options: DecideOptions = {}): Promise<BotMove> {
-  const { liveTurn = false, pause = async () => {}, random = Math.random } = options;
+  const { pause = async () => {}, random = Math.random } = options;
   const s = replay(v);
-  const seats = liveSeats(v, s, liveTurn);
+  const seats = liveSeats(v, s);
   let liveError: string | undefined;
   if (seats) {
     try {

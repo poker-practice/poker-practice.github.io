@@ -11,7 +11,6 @@ import { OfflineStore } from './offline';
 import type { ErrorKind, OfflineEvent, Reply, Request, WireView } from './protocol';
 import type { View } from './replay';
 import { fnv1a64 } from './rng';
-import { timeTurn } from './turn-time';
 
 const post = (m: Reply | OfflineEvent) => (self as DedicatedWorkerGlobalScope).postMessage(m);
 
@@ -132,7 +131,7 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
         return;
       case 'decide': {
         const t0 = performance.now();
-        const d = await decide(view(m.view), await getData(), solvers, { liveTurn: m.settings.liveTurn, pause: breathe });
+        const d = await decide(view(m.view), await getData(), solvers, { pause: breathe });
         post({ id: m.id, ok: true, action: d.action, live: d.live, liveError: d.liveError, ms: performance.now() - t0 });
         return;
       }
@@ -143,13 +142,6 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
         if (m.board.length >= 3) await d.groups(m.board.map(parseCard));
         if (m.solver) await solvers.get();
         post({ id: m.id, ok: true });
-        return;
-      }
-      case 'timeTurn': {
-        // On a solver of its own: the bots' keeps the solves of the hand
-        // being played.
-        const turnTimes = await timeTurn(await loadSolver(), breathe);
-        post({ id: m.id, ok: true, turnTimes });
         return;
       }
       case 'offlineStatus': {

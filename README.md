@@ -28,16 +28,15 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   players still in take back that street's bets and split the rest of the pot by
   their equity, and you can deal the next hand. When the split takes a moment to
   work out (before the flop), the table says so. See [Rules](#rules--setup).
-- **Live solving on the turn** (in Settings, off unless you turn it on): when
-  it's just you and one bot by the turn, the bot solves its turn decisions on
-  the spot, as it always does on the river. It plays better that way, and takes
-  a few seconds a decision; Settings says how long on your device.
+- **Live solving**: when it's just you and one bot by the turn, the bot works
+  out its turn and river decisions on the spot. A turn decision takes a few
+  seconds.
 - **Auto-rebuy** (in Settings, off unless you turn it on): anyone who busts,
   you included, rebuys for a full $200 before the next hand, and the first
   player to reach $1,200 wins. Off, the match is a freezeout. See
   [Rules](#rules--setup).
 - **Settings** (the gear, top-right): offline mode, the bots' minimum
-  thinking time, live solving on the turn, auto-rebuy and the daily streak.
+  thinking time, auto-rebuy and the daily streak.
   Next to the gear, offline mode shows the download's progress, then a green
   circle once the data is saved.
 - **One tab at a time**: the tab you opened last plays. The one it took over
@@ -121,14 +120,12 @@ thread:
    river began, the bot's ranges and yours (as the strategy would have played
    the hand) go to a 400-iteration DCFR solve of the river
    (`solver/`, Rust compiled to WebAssembly, about 1.2 s on an iPhone 11).
-4. **Turn solve**, with *Live solving on the turn* on: the same from the turn
-   on, 150 iterations over the rest of the hand with every river card. The bot
-   can bet 33%, 75% or 150% of the pot or go all-in, the sizes its strategy has
-   on the turn; what you bet is solved as you bet it, whatever the size. On a
-   laptop a decision takes about 3 s with a full table and 8 s with two players
-   left, who play far more hands. Settings times two typical decisions on your
-   device (`turn-time.ts`) and shows the longer. The river is then solved from
-   the ranges the turn's solve leads to.
+4. **Turn solve**: the same from the turn on, 150 iterations over the rest of
+   the hand with every river card. The bot can bet 33%, 75% or 150% of the pot
+   or go all-in, the sizes its strategy has on the turn; what you bet is solved
+   as you bet it, whatever the size. On a laptop a decision takes about 3 s
+   with a full table and 8 s with two players left, who play far more hands.
+   The river is then solved from the ranges the turn's solve leads to.
 
 The strategy (34 GB) and card-group tables (7.7 GB) can't ship with the app.
 They are cut into small zstd pieces, packed into content-named files in a
@@ -262,22 +259,19 @@ src/
     bot.worker.ts       the worker: engine, solver, data, offline download
     tree, replay, translate, table, live, engine
                         the engine, ported from the box
-    turn-time.ts        how long a turn solve takes on this device
     data, format, network, offline
                         reading the data: pieces, layout, R2, OPFS
   settings/
-    store.ts            the player's settings (localStorage), sent to the bots
+    store.ts            the player's settings (localStorage)
     sections.ts         the Settings page's sections
     SettingsPage        the page (#settings), over the table
     OfflineSection      offline mode: the switch, progress, turning it off
-    BotsSection         the bots' minimum thinking time, live solving on
-                        the turn
+    BotsSection         the bots' minimum thinking time
     MatchSection        auto-rebuy, or a freezeout
     StreakSection       your streak; the longest one; showing it during
                         the game
     useOffline.tsx      offline mode's state (shared), wake lock, service worker
     eta.ts              the download's time left
-    turnTimes.ts        a turn solve's time on this device, in words
   streak/
     streak.ts           the daily streak's rules: a finished hand counts the
                         day, two missed days are forgiven, the 16 flames

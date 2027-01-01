@@ -7,7 +7,6 @@ import { decide, type BotMove, type Solvers } from './engine';
 import { liveSeats, LiveSolver, TURN_ITERATIONS, type LiveAnswer } from './live';
 import { replay, type HistAction, type View } from './replay';
 import { tableDecide, tableRanges, type TableData } from './table';
-import { timeTurn } from './turn-time';
 
 // Solves take seconds on a slow machine.
 vi.setConfig({ testTimeout: 60_000 });
@@ -50,42 +49,34 @@ beforeEach(() => {
 });
 
 describe('liveSeats', () => {
-  const seats = (v: View, turn?: boolean) => liveSeats(v, replay(v), turn);
+  const seats = (v: View) => liveSeats(v, replay(v));
   const river = [act(2, 'check'), act(0, 'check')];
 
-  it('takes the river always, and the turn when asked to', () => {
-    expect(seats(view([]))).toBeNull();
-    expect(seats(view([]), true)).toEqual([0, 2]);
-    expect(seats(view([act(2, 'check'), act(0, 'bet', 10)]), true)).toEqual([0, 2]);
+  it('takes the turn and the river', () => {
+    expect(seats(view([]))).toEqual([0, 2]);
+    expect(seats(view([act(2, 'check'), act(0, 'bet', 10)]))).toEqual([0, 2]);
     expect(seats(view(river, 5))).toEqual([0, 2]);
-    expect(seats(view(river, 5), true)).toEqual([0, 2]);
     // Not the flop.
     const flop = { ...view([]), board: BOARD.slice(0, 3), actions: TO_TURN.slice(0, 6) };
-    expect(seats(flop, true)).toBeNull();
+    expect(seats(flop)).toBeNull();
   });
 
   it('is only for the human and one bot since the street began', () => {
-    expect(seats({ ...view([]), human: 4 }, true)).toBeNull(); // folded
-    expect(seats({ ...view([]), human: null }, true)).toBeNull();
+    expect(seats({ ...view([]), human: 4 })).toBeNull(); // folded
+    expect(seats({ ...view([]), human: null })).toBeNull();
     // Three see the turn; the small blind folds there.
     const call = [...TO_TURN.slice(0, 4), act(1, 'call', 5), act(2, 'call', 5), act(1, 'check'), act(2, 'check'), act(0, 'check')];
     const three = { ...view([]), actions: [...call, act(1, 'check'), act(2, 'check'), act(0, 'bet', 10), act(1, 'fold')] };
-    expect(seats(three, true)).toBeNull();
+    expect(seats(three)).toBeNull();
     const onRiver = { ...three, board: BOARD, actions: [...three.actions, act(2, 'call', 10)] };
     expect(seats(onRiver)).toEqual([0, 2]);
   });
 });
 
 describe('deciding live', () => {
-  it('plays the turn from the table unless told to solve it', async () => {
-    const m = await decide(view([]), data, solvers);
-    expect(m).toMatchObject({ live: false, liveError: undefined, action: { type: 'check' } });
-    expect(tableRanges).not.toHaveBeenCalled();
-  });
-
   it('solves a whole turn, then the river from what the turn told', async () => {
     const pause = vi.fn(async () => {});
-    const turn = { liveTurn: true, pause, random: () => 0 };
+    const turn = { pause, random: () => 0 };
     const first = await decide(view([]), data, solvers, turn);
     expect(first).toMatchObject({ live: true, action: { type: 'check' } }); // random() 0: the first option
     expect(answerOf(first)).toMatchObject({ iterations: TURN_ITERATIONS, solves: 1, emptyGuess: false });
@@ -109,7 +100,6 @@ describe('deciding live', () => {
     expect(played.bot[own]).toBeCloseTo(p(first, 'check') * p(second, 'call'), 5);
     const sum = (w: Float32Array) => w.reduce((a, b) => a + b, 0);
     expect(sum(played.human)).toBeLessThan(sum(ranges()[0]));
-    // (Also with the setting off by now.)
     const third = await decide(river, data, solvers);
     expect(third.live).toBe(true);
     expect(tableRanges).not.toHaveBeenCalled();
@@ -117,12 +107,12 @@ describe('deciding live', () => {
     expect(tableDecide).not.toHaveBeenCalled();
   });
 
-  it('goes on from the table when it began the turn there (the setting came on since)', async () => {
-    const m = await decide(view([act(2, 'check'), act(0, 'bet', 13)]), data, solvers, { liveTurn: true });
+  it('goes on from the table when it began the turn there (the solver had crashed)', async () => {
+    const m = await decide(view([act(2, 'check'), act(0, 'bet', 13)]), data, solvers);
     expect(m.live).toBe(false);
     expect(m.liveError).toContain("wasn't solved live");
     // And the river is solved from the table's ranges.
-    const river = await decide(view([act(2, 'check'), act(0, 'bet', 13), act(2, 'call', 13)], 5), data, solvers, { liveTurn: true });
+    const river = await decide(view([act(2, 'check'), act(0, 'bet', 13), act(2, 'call', 13)], 5), data, solvers);
     expect(river.live).toBe(true);
     expect(tableRanges).toHaveBeenLastCalledWith(expect.anything(), TO_TURN.length + 3, [0, 2], data);
   });
@@ -141,19 +131,8 @@ describe('deciding live', () => {
     solver.runTurn = () => {
       throw new WebAssembly.RuntimeError('unreachable');
     };
-    const m = await decide(view([]), data, solvers, { liveTurn: true });
+    const m = await decide(view([]), data, solvers);
     expect(m).toMatchObject({ live: false, liveError: 'unreachable' });
     expect(reset).toHaveBeenCalledTimes(1);
-  });
-});
-
-describe('timeTurn', () => {
-  it('times a decision with a full table and one with two players left', async () => {
-    const pause = vi.fn(async () => {});
-    const { fullTable, headsUp } = await timeTurn(newSolver(), pause);
-    expect(fullTable).toBeGreaterThan(50);
-    expect(headsUp).toBeGreaterThan(fullTable);
-    expect(headsUp).toBeLessThan(600_000);
-    expect(pause).toHaveBeenCalledTimes(40);
   });
 });
