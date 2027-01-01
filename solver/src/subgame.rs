@@ -1,10 +1,12 @@
-//! The betting tree of a live solve: from the start of the turn or river
+//! The betting tree of a live solve: from the start of a street
 //! with the real pot and stacks, through the street's real actions so far
 //! (inserted at their real sizes when they aren't on the menu), to the end of
 //! the hand. Copied from the 6-max engine (cfr/sixmax_cfr/src/live/
 //! subgame.rs). A turn tree has one chance node per line that reaches the
 //! river, shared by all 48 river cards (the betting doesn't depend on the
-//! card; the solver keeps the river's regrets per card).
+//! card; the solver keeps the river's regrets per card). A flop tree ends where
+//! the turn card would come: those chance nodes have no children, and an
+//! all-in before it is a showdown.
 //!
 //! Two players are left in the hand (`seats`, solver players 0 and 1); the
 //! others have folded or sit out, and the chips the folded ones put in are
@@ -22,7 +24,7 @@ use crate::menu::LiveMenu;
 pub enum Kind {
     /// The player to act (0 or 1, the index into `Subgame::seats`).
     Decision(u8),
-    /// The river card.
+    /// The next street's card.
     Chance,
     /// The player that wins the pot.
     Fold(u8),
@@ -110,13 +112,13 @@ struct Builder<'a> {
     err: Option<String>,
 }
 
-/// The tree from `start` (a state at the start of a turn or river, betting
+/// The tree from `start` (a state at the start of a street, betting
 /// open, exactly two players in the hand) with the street's real actions
 /// `forced` taken so far. `menu` is the street's; the river of a turn tree
 /// has `LiveMenu::river_in_turn`.
 pub fn build(start: &State, forced: &[HistAction], menu: &LiveMenu) -> Result<Subgame, String> {
-    if start.phase != Phase::Betting || !matches!(start.street, Street::Turn | Street::River) {
-        return Err(format!("live solves start on the turn or river with betting open, not {:?} {:?}", start.street, start.phase));
+    if start.phase != Phase::Betting || start.street == Street::Preflop {
+        return Err(format!("live solves start after the flop comes, with betting open, not {:?} {:?}", start.street, start.phase));
     }
     let seats = two_left(start).ok_or("live solves need exactly two players in the hand")?;
     let pot: i32 = start.players.iter().map(|p| p.commit).sum();
@@ -270,10 +272,14 @@ impl Builder<'_> {
                 if s.street == Street::River {
                     return self.push(Kind::Showdown, river, &s);
                 }
+                let allin = [a, b].iter().any(|&i| s.players[i].status == Status::AllIn);
+                if s.street == Street::Flop {
+                    return self.push(if allin { Kind::Showdown } else { Kind::Chance }, false, &s);
+                }
                 // The turn is over: deal the river. Unless someone is all-in,
                 // the betting goes on there.
                 let id = self.push(Kind::Chance, false, &s);
-                let child = if [a, b].iter().any(|&i| s.players[i].status == Status::AllIn) {
+                let child = if allin {
                     self.push(Kind::Showdown, true, &s)
                 } else {
                     s.advance_street();

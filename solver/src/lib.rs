@@ -1,11 +1,11 @@
-//! The poker-practice bots' live turn and river solver, compiled to
-//! WebAssembly.
+//! The poker-practice bots' live solver for the flop, turn and river,
+//! compiled to WebAssembly.
 //!
 //! A trimmed, independent copy of the 6-max engine's live solver
 //! (~/Code/6-max-poker-ai-engine/cfr: poker_core's cards, hand evaluator and
 //! rules; sixmax_cfr's hand index, menus, subgame, DCFR river solver and
-//! showdowns), with a turn solver of its own (`turn_solver`) that is quick
-//! enough for a browser. The app's TypeScript engine computes the root
+//! showdowns, and its flop solver and net, file for file), with a turn solver
+//! of its own (`turn_solver`) that is quick enough for a browser. The app's TypeScript engine computes the root
 //! ranges from the table, has the decision solved and samples the answer.
 //!
 //! The interface is plain C (no wasm-bindgen). A decision takes two buffers
@@ -13,13 +13,17 @@
 //! request, and 2 × 1,326 f32 range weights, the bot's then the human's. The
 //! answer is JSON at the returned pointer (`out_len` bytes).
 //!
-//! - `solve` solves the decision, turn or river, in one call.
-//! - A turn takes seconds, so it can also be run in parts: `turn_start`,
-//!   `turn_run` until it has had its iterations, `turn_finish`.
-//! - `ranges_after_turn` gives the ranges for the river after a turn that
-//!   was solved live.
+//! - `solve` solves the decision in one call.
+//! - A flop or turn can take seconds, so it can also be run in parts:
+//!   `start`, `run` until it has had its iterations, `finish`.
+//! - `ranges_so_far` gives the ranges for the turn or river when the street
+//!   before was solved live.
+//! - Flops need a neural net (`nets/flop.bin`), handed over once with
+//!   `set_net`.
 
 pub mod cards;
+pub mod flop_net;
+pub mod flop_solver;
 pub mod hand_eval;
 pub mod index;
 pub mod lanes;
@@ -36,6 +40,7 @@ pub mod turn_solver;
 mod tests;
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -178,15 +183,15 @@ fn answer_json(a: Result<Answer, String>) -> String {
     serde_json::to_string(&a).expect("answer JSON")
 }
 
-/// Solve a request, turn or river, and answer in JSON (errors included).
+/// Solve a request and answer in JSON (errors included).
 pub fn solve_json(live: &mut Live, json: &str, ranges: &[f32]) -> String {
     answer_json(request(json, ranges).and_then(|r| {
-        if r.view.board.len() == 4 {
-            live.start_turn(&r)?;
-            live.run_turn(r.iterations);
-            live.finish_turn()
-        } else {
+        if r.view.board.len() == 5 {
             live.river(&r)
+        } else {
+            live.start(&r)?;
+            live.run(r.iterations);
+            live.finish()
         }
     }))
 }
@@ -247,42 +252,54 @@ pub unsafe extern "C" fn solve(json: *const u8, json_len: usize, ranges: *const 
     out(LIVE.with(|l| solve_json(&mut l.borrow_mut(), json, ranges)))
 }
 
-/// Start solving a turn request (as `solve`'s; its `iterations` aren't
-/// used), in place of any other still being run. The answer has no options,
-/// only the error if it can't be solved.
+/// Hand over the flop net: the file's `len` bytes at `file`. Returns an
+/// answer like `start`'s.
+///
+/// # Safety
+/// `file` must point at `len` bytes in this module's memory.
+#[no_mangle]
+pub unsafe extern "C" fn set_net(file: *const u8, len: usize) -> *const u8 {
+    let net = flop_net::Net::read(std::slice::from_raw_parts(file, len));
+    let set = net.map(|n| LIVE.with(|l| l.borrow_mut().net = Some(Arc::new(n))));
+    out(answer_json(set.map(|()| Answer::default())))
+}
+
+/// Start solving a flop or turn request (as `solve`'s; its `iterations`
+/// aren't used), in place of any other still being run. The answer has no
+/// options, only the error if it can't be solved.
 ///
 /// # Safety
 /// As for `solve`.
 #[no_mangle]
-pub unsafe extern "C" fn turn_start(json: *const u8, json_len: usize, ranges: *const f32) -> *const u8 {
+pub unsafe extern "C" fn start(json: *const u8, json_len: usize, ranges: *const f32) -> *const u8 {
     let (json, ranges) = buffers(json, json_len, ranges);
-    let started = request(json, ranges).and_then(|r| LIVE.with(|l| l.borrow_mut().start_turn(&r)));
+    let started = request(json, ranges).and_then(|r| LIVE.with(|l| l.borrow_mut().start(&r)));
     out(answer_json(started.map(|()| Answer::default())))
 }
 
-/// Run the turn solve `iterations` more; returns how many it has had.
+/// Run the solve `iterations` more; returns how many it has had.
 #[no_mangle]
-pub extern "C" fn turn_run(iterations: u32) -> u32 {
-    LIVE.with(|l| l.borrow_mut().run_turn(iterations))
+pub extern "C" fn run(iterations: u32) -> u32 {
+    LIVE.with(|l| l.borrow_mut().run(iterations))
 }
 
-/// End the turn solve and return its answer, like `solve`'s.
+/// End the solve and return its answer, like `solve`'s.
 #[no_mangle]
-pub extern "C" fn turn_finish() -> *const u8 {
-    out(answer_json(LIVE.with(|l| l.borrow_mut().finish_turn())))
+pub extern "C" fn finish() -> *const u8 {
+    out(answer_json(LIVE.with(|l| l.borrow_mut().finish())))
 }
 
-/// The ranges for the river of the JSON request at `json`, when its turn was
-/// solved live (`Live::after_turn`): 2 × 1,326 f32, the bot's then the
+/// The ranges for the turn or river of the JSON request at `json`, when the
+/// street before was solved live (`Live::so_far`): 2 × 1,326 f32, the bot's then the
 /// human's, valid until the next call; null when there are none.
 ///
 /// # Safety
 /// `json` must point at `json_len` bytes in this module's memory.
 #[no_mangle]
-pub unsafe extern "C" fn ranges_after_turn(json: *const u8, json_len: usize) -> *const f32 {
+pub unsafe extern "C" fn ranges_so_far(json: *const u8, json_len: usize) -> *const f32 {
     let json = std::str::from_utf8(std::slice::from_raw_parts(json, json_len)).unwrap_or("");
     let Ok(r) = request(json, &[0.0; 2 * H]) else { return std::ptr::null() };
-    let Some(ranges) = LIVE.with(|l| l.borrow().after_turn(&r.view, r.seed)) else { return std::ptr::null() };
+    let Some(ranges) = LIVE.with(|l| l.borrow().so_far(&r.view, r.seed)) else { return std::ptr::null() };
     RANGES.with(|x| {
         let mut x = x.borrow_mut();
         *x = ranges.concat();

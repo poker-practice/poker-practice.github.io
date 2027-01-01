@@ -1,4 +1,4 @@
-//! A bot's turn or river decision, solved live: adapted from the 6-max
+//! A bot's decision after the flop, solved live: adapted from the 6-max
 //! engine's cfr/sixmax_cfr/src/live/mod.rs (`eligible`, `solve`, `current`,
 //! `decide`, `street_ranges`).
 //!
@@ -8,22 +8,28 @@
 //!   money.
 //! - The root ranges come from the caller: the app's TypeScript engine
 //!   computes them from the table, as the engine's `table_ranges` does, or,
-//!   for a river whose turn was solved live, takes them from that solve
-//!   (`Live::after_turn`). If a range is empty, every hand the board allows
+//!   when the street before was solved live, takes them from that solve
+//!   (`Live::so_far`). If a range is empty, every hand the board allows
 //!   is taken instead.
 //! - The bot's own earlier decisions on the street are frozen to the
 //!   strategy it played. On the river, the solve each was made from is found
 //!   among the hand's, or recomputed exactly (solves are deterministic). On
-//!   the turn it must be there: recomputing would take seconds, and a
+//!   the flop and turn it must be there: recomputing would take seconds, and a
 //!   decision that wasn't solved live wasn't played by a solve's strategy.
-//! - A river solve takes a fraction of a second, a turn solve a few: it is
-//!   run a few iterations at a time (`start_turn`, `run_turn`,
-//!   `finish_turn`), so the caller can do other things in between.
+//! - A flop solve has the flop's betting only and asks a neural net what the
+//!   hands are worth when the turn card comes (`flop_solver`, `flop_net`).
+//!   With more chips left than the net has seen, the table plays the flop.
+//! - A river solve takes a fraction of a second, a flop or turn solve up to a
+//!   few: it is run a few iterations at a time (`start`, `run`, `finish`), so
+//!   the caller can do other things in between.
 //! - Sampling the action is left to the caller.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::cards::Card;
+use crate::flop_net::{Net, Spot};
+use crate::flop_solver::{self, FlopSolver, MAX_DEPTH};
 use crate::menu::LiveMenu;
 use crate::replay::{replay, state_at_street, street_start, HistAction, View};
 use crate::rules::{Action, State, Street};
@@ -41,8 +47,10 @@ struct Solved {
     ranges: [Vec<f32>; 2],
     empty_guess: bool,
     iterations: u32,
-    /// In chips per pair of hands; not measured for a turn.
+    /// In chips per pair of hands; only measured for a river.
     exploitability: Option<f64>,
+    /// A flop solve's cards and ranges, for the next one on the same flop.
+    spot: Option<Arc<Spot>>,
 }
 
 /// One hand's solves on a street, keyed by the number of the street's actions
@@ -63,12 +71,17 @@ impl Solves {
     }
 }
 
-/// The turn solve being run.
+enum Solving {
+    Flop(Subgame, FlopSolver, Arc<Spot>),
+    Turn(TurnSolver),
+}
+
+/// The flop or turn solve being run.
 struct Running {
     view: View,
-    /// The turn's actions taken before this decision.
+    /// The street's actions taken before this decision.
     n: usize,
-    solver: TurnSolver,
+    solver: Solving,
     ranges: [Vec<f32>; 2],
     empty_guess: bool,
 }
@@ -76,6 +89,9 @@ struct Running {
 /// The live solver: what it keeps of the hand being played.
 #[derive(Default)]
 pub struct Live {
+    /// Flops can't be solved without it.
+    pub net: Option<Arc<Net>>,
+    flop: Solves,
     turn: Solves,
     river: Solves,
     running: Option<Running>,
@@ -86,7 +102,7 @@ pub struct Request {
     pub view: View,
     /// Identifies the hand (with the bot): the app's hand-id hash.
     pub seed: u64,
-    /// A river solve's iterations. (A turn's caller counts its own.)
+    /// A river solve's iterations. (A flop's or turn's caller counts its own.)
     pub iterations: u32,
     /// Root range weights over the 1,326 hands (`index::hole_index` order)
     /// for the bot and for the human.
@@ -103,7 +119,7 @@ pub struct Answer {
     pub iterations: u32,
     pub decision_nodes: usize,
     /// Of the solve this decision used, in % of the pot at its root; not
-    /// measured for a turn.
+    /// measured for a flop or turn.
     pub exploitability_pct: Option<f64>,
     /// Σ weight of the bot's range, and the effective number of hands in the
     /// human's.
@@ -113,11 +129,11 @@ pub struct Answer {
     pub dead: i32,
 }
 
-/// The two seats if the decision can be solved live: the turn or river, with
+/// The two seats if the decision can be solved live: after the flop, with
 /// exactly two players in the hand since the street began, the bot and the
-/// human.
+/// human; on the flop also not too deep for the net.
 pub fn eligible(v: &View, s: &State) -> Option<[usize; 2]> {
-    if !matches!(s.street, Street::Turn | Street::River) {
+    if s.street == Street::Preflop {
         return None;
     }
     let human = v.human?;
@@ -129,7 +145,10 @@ pub fn eligible(v: &View, s: &State) -> Option<[usize; 2]> {
         return None;
     }
     let start = state_at_street(v, street_start(&s.actions, s.street), s.street).ok()?;
-    (two_left(&start) == Some(seats)).then_some(seats)
+    let pot: i32 = start.players.iter().map(|p| p.commit).sum();
+    let left = seats.map(|i| start.players[i].stack);
+    let deep = s.street == Street::Flop && f64::from(left[0].min(left[1])) > MAX_DEPTH * f64::from(pot);
+    (two_left(&start) == Some(seats) && !deep).then_some(seats)
 }
 
 fn fnv(h: u64, bytes: &[u8]) -> u64 {
@@ -192,7 +211,11 @@ fn ranges(r: &Request, seats: [usize; 2]) -> ([Vec<f32>; 2], bool) {
 fn tree(v: &View, s: &State, street: Street, n: usize, seats: [usize; 2], solves: &Solves) -> Result<(Subgame, Vec<(u32, Vec<f32>)>), String> {
     let k = street_start(&s.actions, street);
     let forced: &[HistAction] = &v.actions[k..k + n];
-    let menu = if street == Street::Turn { LiveMenu::turn() } else { LiveMenu::river() };
+    let menu = match street {
+        Street::River => LiveMenu::river(),
+        Street::Turn => LiveMenu::turn(),
+        _ => LiveMenu::flop(),
+    };
     let g = subgame::build(&state_at_street(v, k, street)?, forced, &menu)?;
     if g.seats != seats || g.path.len() != n + 1 {
         return Err("the subgame doesn't lead to the decision".into());
@@ -254,6 +277,10 @@ fn decision(r: &Request, street: Street) -> Result<(State, [usize; 2]), String> 
 }
 
 impl Live {
+    pub fn with_net(net: Net) -> Live {
+        Live { net: Some(Arc::new(net)), ..Live::default() }
+    }
+
     /// The bot's options on the river and their probabilities for its hand.
     /// A hand its range gives no weight plays them equally often, as on the
     /// box.
@@ -285,76 +312,108 @@ impl Live {
         let strat = decisions(&g).map(|i| (i, sv.strategy(i))).collect();
         let (ranges, iterations) = (sv.ranges.clone(), sv.iterations);
         *solves += 1;
-        self.river.by_actions.insert(n, Solved { g, strat, ranges, empty_guess, iterations, exploitability });
+        self.river.by_actions.insert(n, Solved { g, strat, ranges, empty_guess, iterations, exploitability, spot: None });
         Ok(())
     }
 
-    /// Start solving the bot's turn decision (in place of any other still
-    /// being run). Its own hand must have some weight in its range.
-    pub fn start_turn(&mut self, r: &Request) -> Result<(), String> {
+    /// Start solving the bot's flop or turn decision (in place of any other
+    /// still being run). Its own hand must have some weight in its range.
+    pub fn start(&mut self, r: &Request) -> Result<(), String> {
         self.running = None;
-        let (s, seats) = decision(r, Street::Turn)?;
         let v = &r.view;
-        self.turn.keep(hand_key(v, r.seed));
-        let n = s.actions.len() - street_start(&s.actions, Street::Turn);
-        let (g, frozen) = tree(v, &s, Street::Turn, n, seats, &self.turn)?;
+        let street = if v.board.len() == 3 { Street::Flop } else { Street::Turn };
+        let (s, seats) = decision(r, street)?;
+        let solves = if street == Street::Flop { &mut self.flop } else { &mut self.turn };
+        solves.keep(hand_key(v, r.seed));
+        let n = s.actions.len() - street_start(&s.actions, street);
+        let (g, frozen) = tree(v, &s, street, n, seats, solves)?;
         let (ranges, empty_guess) = ranges(r, seats);
         let q = g.player_of(v.bot).ok_or("the bot isn't in the subgame")?;
         if !(ranges[q][hand(v.hole)] > 0.0) {
             return Err("the bot's hand isn't in its range".into());
         }
-        let board = [v.board[0], v.board[1], v.board[2], v.board[3]];
-        let solver = TurnSolver::new(g, &board, &ranges, frozen, false);
+        let solver = if street == Street::Flop {
+            let net = self.net.as_ref().ok_or("there's no flop net")?;
+            let known = solves.by_actions.values().find(|x| x.ranges == ranges).and_then(|x| x.spot.clone());
+            let first = usize::from(flop_solver::swapped(&g));
+            let spot = known.unwrap_or_else(|| Arc::new(Spot::new(net, [v.board[0], v.board[1], v.board[2]], [&ranges[first], &ranges[1 - first]])));
+            let solver = FlopSolver::new(net.clone(), spot.clone(), &g, &frozen);
+            Solving::Flop(g, solver, spot)
+        } else {
+            let board = [v.board[0], v.board[1], v.board[2], v.board[3]];
+            Solving::Turn(TurnSolver::new(g, &board, &ranges, frozen, false))
+        };
         self.running = Some(Running { view: v.clone(), n, solver, ranges, empty_guess });
         Ok(())
     }
 
-    /// Run the turn solve `iterations` more; returns how many it has had.
-    pub fn run_turn(&mut self, iterations: u32) -> u32 {
-        self.running.as_mut().map_or(0, |r| {
-            r.solver.run(iterations);
-            r.solver.iterations()
-        })
+    /// Run the solve `iterations` more; returns how many it has had.
+    pub fn run(&mut self, iterations: u32) -> u32 {
+        match self.running.as_mut().map(|r| &mut r.solver) {
+            Some(Solving::Flop(_, s, _)) => {
+                s.run(iterations);
+                s.iterations()
+            }
+            Some(Solving::Turn(s)) => {
+                s.run(iterations);
+                s.iterations()
+            }
+            None => 0,
+        }
     }
 
-    /// End the turn solve: the bot's options and their probabilities for its
+    /// End the solve: the bot's options and their probabilities for its
     /// hand. It is kept for the rest of the hand.
-    pub fn finish_turn(&mut self) -> Result<Answer, String> {
-        let Running { view, n, solver, ranges, empty_guess } = self.running.take().ok_or("no turn solve is running")?;
-        let iterations = solver.iterations();
-        let strat = decisions(&solver.g).filter(|&i| !solver.g.nodes[i as usize].river).map(|i| (i, solver.strategy(i))).collect();
-        let solved = Solved { g: solver.g, strat, ranges, empty_guess, iterations, exploitability: None };
+    pub fn finish(&mut self) -> Result<Answer, String> {
+        let Running { view, n, solver, ranges, empty_guess } = self.running.take().ok_or("no solve is running")?;
+        let (solves, solved) = match solver {
+            Solving::Flop(g, sv, spot) => {
+                let strat = decisions(&g).map(|i| (i, sv.strategy(i))).collect();
+                (&mut self.flop, Solved { g, strat, ranges, empty_guess, iterations: sv.iterations(), exploitability: None, spot: Some(spot) })
+            }
+            Solving::Turn(sv) => {
+                let iterations = sv.iterations();
+                let strat = decisions(&sv.g).filter(|&i| !sv.g.nodes[i as usize].river).map(|i| (i, sv.strategy(i))).collect();
+                (&mut self.turn, Solved { g: sv.g, strat, ranges, empty_guess, iterations, exploitability: None, spot: None })
+            }
+        };
         let out = answer(&view, &solved, 1)?;
-        self.turn.by_actions.insert(n, solved);
+        solves.by_actions.insert(n, solved);
         Ok(out)
     }
 
-    /// The ranges at the start of the river, the bot's and the human's, when
-    /// every decision the bot made on the turn was solved live: the last
-    /// solve's root ranges × its strategies along the turn's real actions.
-    /// (Hands that hold the river card are still in them.)
-    pub fn after_turn(&self, v: &View, seed: u64) -> Option<[Vec<f32>; 2]> {
-        if self.turn.key != hand_key(v, seed) {
+    /// The ranges at the start of the turn or river, the bot's and the
+    /// human's, when every decision the bot made on the street before was
+    /// solved live: the last solve's root ranges × its strategies along that
+    /// street's real actions. (Hands that hold the new card are still in
+    /// them.)
+    pub fn so_far(&self, v: &View, seed: u64) -> Option<[Vec<f32>; 2]> {
+        let s = replay(v).ok()?;
+        let (before, solves) = match s.street {
+            Street::Turn => (Street::Flop, &self.flop),
+            Street::River => (Street::Turn, &self.turn),
+            _ => return None,
+        };
+        if solves.key != hand_key(v, seed) {
             return None;
         }
-        let s = replay(v).ok()?;
-        let turn = &v.actions[street_start(&s.actions, Street::Turn)..street_start(&s.actions, Street::River)];
+        let played = &v.actions[street_start(&s.actions, before)..street_start(&s.actions, s.street)];
         let mut last = None;
-        for (j, _) in turn.iter().enumerate().filter(|(_, a)| a.seat == v.bot) {
-            last = Some(self.turn.by_actions.get(&j)?);
+        for (j, _) in played.iter().enumerate().filter(|(_, a)| a.seat == v.bot) {
+            last = Some(solves.by_actions.get(&j)?);
         }
         let Solved { g, strat, ranges, .. } = last?;
         let mut ranges = ranges.clone();
         let mut node = 0u32;
-        for a in turn {
+        for a in played {
             let nd = &g.nodes[node as usize];
             let Kind::Decision(q) = nd.kind else { return None };
             if g.seats[q as usize] != a.seat {
                 return None;
             }
             let e = g.records(nd).iter().position(|&rec| rec == (a.kind, a.to))?;
-            let played = &strat.get(&node)?[e * H..(e + 1) * H];
-            for (w, x) in ranges[q as usize].iter_mut().zip(played) {
+            let did = &strat.get(&node)?[e * H..(e + 1) * H];
+            for (w, x) in ranges[q as usize].iter_mut().zip(did) {
                 *w *= x;
             }
             node = g.children(nd)[e];

@@ -12,6 +12,7 @@ use crate::showdown::{hand, holes, mask, H};
 use crate::solver::Solver;
 use crate::subgame::{self, Kind, Node, Subgame};
 use crate::turn_solver::TurnSolver;
+use crate::flop_net::Net;
 
 fn card(s: &str) -> Card {
     parse(s).unwrap()
@@ -741,13 +742,13 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     assert_eq!(s.to_act as usize, bot);
     let request = |s: &State| request_without(s, bot, human, 77, 0.9);
     let solve = |live: &mut Live, r: &Request| {
-        live.start_turn(r)?;
-        assert_eq!((live.run_turn(5), live.run_turn(25)), (5, 30));
-        live.finish_turn()
+        live.start(r)?;
+        assert_eq!((live.run(5), live.run(25)), (5, 30));
+        live.finish()
     };
     let mut live = Live::default();
-    assert_eq!(live.run_turn(1), 0, "nothing to run yet");
-    assert!(live.finish_turn().is_err());
+    assert_eq!(live.run(1), 0, "nothing to run yet");
+    assert!(live.finish().is_err());
     let first = solve(&mut live, &request(&s)).unwrap();
     assert_eq!((first.iterations, first.solves, first.exploitability_pct), (30, 1, None));
     assert_eq!(first.options[0].kind, ActionType::Check);
@@ -756,7 +757,7 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     let odd = s.pot / 2 - 1;
     s.apply(Action::to(ActionType::Bet, odd));
     let r = request(&s);
-    let err = Live::default().start_turn(&r).unwrap_err();
+    let err = Live::default().start(&r).unwrap_err();
     assert!(err.contains("wasn't solved live"), "{err}");
     let second = solve(&mut live, &r).unwrap();
     let call = second.options.iter().position(|a| a.kind == ActionType::Call).unwrap();
@@ -780,7 +781,7 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     s.advance_street();
     assert_eq!((s.street, s.to_act as usize), (Street::River, bot));
     let v = view_of(&s, bot, human);
-    let [b, m] = live.after_turn(&v, 77).unwrap();
+    let [b, m] = live.so_far(&v, 77).unwrap();
     let edge = two.g.path_edges[1] as usize;
     let (check, bet, called) = (two.strategy(path[0]), two.strategy(path[1]), two.strategy(path[2]));
     for h in 0..H {
@@ -789,29 +790,94 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     }
     assert!((b[h] as f64 - 0.7 * first.probs[0] * second.probs[call]).abs() < 1e-6);
     // Another hand, or a turn that wasn't all solved live, has none.
-    assert!(live.after_turn(&v, 78).is_none());
+    assert!(live.so_far(&v, 78).is_none());
     let mut partly = Live::default();
     solve(&mut partly, &request(&start)).unwrap();
-    assert!(partly.after_turn(&v, 77).is_none());
+    assert!(partly.so_far(&v, 77).is_none());
     // And the river is solved from them.
     let river = live.river(&Request { view: v, seed: 77, iterations: 50, range_bot: b, range_human: m }).unwrap();
     assert!((river.probs.iter().sum::<f64>() - 1.0).abs() < 1e-4);
 }
 
-/// Live decisions are on the turn and river, with just the bot and the human
+fn with_net() -> Live {
+    Live::with_net(Net::read(include_bytes!("../nets/flop.bin")).unwrap())
+}
+
+/// A whole flop through the decision API, run in parts, with the bot first
+/// to act (UTG against MP) and last (the button against BB): it acts, the
+/// other bets or raises off the menu, it calls. The second decision keeps the
+/// first, and the turn gets the ranges the solves make of the flop.
+#[test]
+fn flop_decisions_freeze_earlier_play_and_give_the_turn_its_ranges() {
+    let utg = [Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Fold];
+    let button = [Do::Fold, Do::Fold, Do::Fold, Do::To(6), Do::Fold, Do::Passive];
+    for (script, bot, human) in [(utg, 3, 4), (button, 0, 2)] {
+        let mut s = scripted(Street::Flop, 11, [200; SEATS], &script).unwrap();
+        if bot == 0 {
+            s.apply(Action::new(ActionType::Check));
+        }
+        assert_eq!(s.to_act as usize, bot);
+        let request = |s: &State| request_without(s, bot, human, 77, 0.8);
+        let solve = |live: &mut Live, r: &Request| {
+            live.start(r)?;
+            assert_eq!((live.run(12), live.run(228)), (12, 240));
+            live.finish()
+        };
+        assert!(Live::default().start(&request(&s)).unwrap_err().contains("net"));
+        let mut live = with_net();
+        let first = solve(&mut live, &request(&s)).unwrap();
+        assert_eq!((first.iterations, first.solves, first.exploitability_pct), (240, 1, None));
+        assert_eq!(first.options[0].kind, ActionType::Check);
+        // It bets its smallest size and is raised to an odd one.
+        let size = first.options[1].amount.unwrap();
+        s.apply(Action::to(ActionType::Bet, size));
+        s.apply(Action::to(ActionType::Raise, 3 * size + 2));
+        assert_eq!(s.to_act as usize, bot);
+        let r = request(&s);
+        assert!(with_net().start(&r).unwrap_err().contains("wasn't solved live"));
+        let second = solve(&mut live, &r).unwrap();
+        let call = second.options.iter().position(|a| a.kind == ActionType::Call).unwrap();
+        s.apply(Action::new(ActionType::Call));
+        s.advance_street();
+        if s.to_act as usize == human {
+            s.apply(Action::new(ActionType::Check));
+        }
+        let v = view_of(&s, bot, human);
+        let [b, m] = live.so_far(&v, 77).unwrap();
+        let want = 0.7 * first.probs[1] * second.probs[call];
+        assert!((b[hand(r.view.hole)] as f64 - want).abs() < 1e-6, "{} {want}", b[hand(r.view.hole)]);
+        let sum = |x: &[f32]| x.iter().sum::<f32>();
+        assert!(sum(&m) > 0.0 && sum(&m) < sum(&r.range_human));
+        assert!(live.so_far(&v, 78).is_none());
+        assert!(with_net().so_far(&v, 77).is_none());
+    }
+}
+
+/// Flops too deep for the net are left to the table.
+#[test]
+fn deep_flops_are_not_solved_live() {
+    // The blinds alone: 4 chips in the pot.
+    for (stack, live) in [(182, true), (183, false)] {
+        let s = scripted(Street::Flop, 3, [stack; SEATS], &[Do::Fold, Do::Fold, Do::Fold, Do::Fold]).unwrap();
+        let v = view_of(&s, 1, 2);
+        assert_eq!(eligible(&v, &s).is_some(), live, "{stack} chips each");
+    }
+}
+
+/// Live decisions are after the flop comes, with just the bot and the human
 /// since the street began.
 #[test]
-fn only_turn_and_river_decisions_against_the_human_are_live() {
+fn only_decisions_against_the_human_are_live() {
     let seats = |s: &State, human| eligible(&view_of(s, 3, human), &replay(&view_of(s, 3, human)).unwrap());
-    for street in [Street::Turn, Street::River] {
-        let s = at_street(street, 2);
+    for street in [Street::Flop, Street::Turn, Street::River] {
+        let s = if street == Street::Flop { scripted(street, 2, [400; SEATS], &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Fold]).unwrap() } else { at_street(street, 2) };
         assert_eq!(seats(&s, 4), Some([3, 4]));
         assert_eq!(seats(&s, 3), None, "the human's own decision");
         assert_eq!(seats(&s, 0), None, "the human folded");
     }
     let mut live = Live::default();
     let (turn, river) = (at_street(Street::Turn, 2), at_street(Street::River, 2));
-    assert!(live.start_turn(&request_for(&river, 3, 4, 1)).is_err());
+    assert!(live.start(&request_for(&river, 3, 4, 1)).is_err());
     assert!(live.river(&request_for(&turn, 3, 4, 1)).is_err());
     // Three players saw the turn; one folds there.
     let mut s = scripted(Street::Turn, 1, [400; SEATS], &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive]).unwrap();
@@ -822,7 +888,7 @@ fn only_turn_and_river_decisions_against_the_human_are_live() {
     s.advance_street();
     assert_eq!(subgame::two_left(&s), Some([3, 4]));
     assert_eq!(seats(&s, 4), Some([3, 4]), "two are left from the river on");
-    assert!(live.after_turn(&view_of(&s, 3, 4), 1).is_none());
+    assert!(live.so_far(&view_of(&s, 3, 4), 1).is_none());
 }
 
 /// The C interface's JSON agrees with the Rust API.
@@ -858,9 +924,9 @@ fn json_round_trip(s: &State) {
     let want = if s.street == Street::River {
         live.river(&r).unwrap()
     } else {
-        live.start_turn(&r).unwrap();
-        live.run_turn(r.iterations);
-        live.finish_turn().unwrap()
+        live.start(&r).unwrap();
+        live.run(r.iterations);
+        live.finish().unwrap()
     };
     assert!(out.get("error").is_none(), "{out}");
     assert_eq!(out.get("exploitabilityPct").is_some(), s.street == Street::River);

@@ -13,7 +13,7 @@
 use std::sync::OnceLock;
 
 use crate::cards::Card;
-use crate::hand_eval::eval7;
+pub use crate::hand_eval::eval7;
 
 use crate::index::{hole_cards, hole_index, N_HOLES};
 

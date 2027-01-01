@@ -51,7 +51,8 @@ const urlSource: Source = {
 const data = new ExportData(manifest, url ? urlSource : fileSource, 256 << 20);
 
 const wasm = readFileSync(new URL('../../src/bot/generated/live_solver.wasm', import.meta.url));
-const solver = new LiveSolver((await WebAssembly.instantiate(wasm, {})).instance);
+const net = readFileSync(new URL('../../solver/nets/flop.bin', import.meta.url));
+const solver = new LiveSolver((await WebAssembly.instantiate(wasm, {})).instance, net);
 
 type Box = Record<string, unknown> & {
   options: { label: string; action: string; prob: number }[];

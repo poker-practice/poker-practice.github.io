@@ -17,6 +17,11 @@ impl LiveMenu {
         LiveMenu { bets: vec![0.25, 0.5, 0.75, 1.0, 1.5], raises: vec![1.0], max_raises: 3 }
     }
 
+    /// A flop solve: the sizes the trained strategy has on the flop.
+    pub fn flop() -> LiveMenu {
+        LiveMenu { bets: vec![0.33, 0.75, 1.5], raises: vec![1.0], max_raises: 3 }
+    }
+
     /// A turn solve: the sizes the trained strategy has on the turn. (The
     /// engine's own turn solves leave out the 1½ pot bet.)
     pub fn turn() -> LiveMenu {

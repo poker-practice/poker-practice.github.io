@@ -1,8 +1,9 @@
 // Live solving (the 6-max engine's `live` module): when the pot has been
 // just the bot and the human since the street began, the bot's decision is
 // solved on the spot by the WebAssembly solver (solver/), from both players'
-// ranges as the hand was played: on the turn, which takes a few seconds, and
-// on the river.
+// ranges as the hand was played. On the flop the solver asks a neural net
+// (solver/nets/flop.bin) what the hands are worth when the turn card comes;
+// with more chips left than the net has seen, the table plays the flop.
 import type { EngineState } from '../engine/game';
 import { DECK, HANDS } from './cards';
 import { stateAtStreet, streetStart, twoLeft, type View } from './replay';
@@ -11,16 +12,24 @@ import { tableRanges, type TableData } from './table';
 // As on the box.
 export const RIVER_ITERATIONS = 400;
 export const TURN_ITERATIONS = 150;
+export const FLOP_ITERATIONS = 240;
+/** The most chips left at the start of a flop solved live, in pots
+ *  (`MAX_DEPTH` in solver/src/flop_solver.rs). */
+const MAX_FLOP_DEPTH = 45;
 
 /** The two seats if the decision is solved live, else null. */
 export function liveSeats(v: View, s: EngineState): [number, number] | null {
-  if (s.street !== 'river' && s.street !== 'turn') return null;
+  if (s.street === 'preflop') return null;
   if (v.human === null || v.human === v.bot) return null;
   const seats = twoLeft(s);
   if (!seats || !seats.includes(v.bot) || !seats.includes(v.human)) return null;
   try {
     const start = stateAtStreet(v, streetStart(s.actions, s.street), s.street);
     const at = twoLeft(start);
+    if (s.street === 'flop') {
+      const pot = start.players.reduce((sum, p) => sum + p.commit, 0);
+      if (Math.min(...seats.map((i) => start.players[i].stack)) > MAX_FLOP_DEPTH * pot) return null;
+    }
     return at && at[0] === seats[0] && at[1] === seats[1] ? seats : null;
   } catch {
     return null;
@@ -40,7 +49,7 @@ export interface LiveAnswer {
   solves: number;
   iterations: number;
   decisionNodes: number;
-  /** Not measured for a turn. */
+  /** Only measured for a river. */
   exploitabilityPct?: number;
   botRange: number;
   oppRange: number;
@@ -53,18 +62,25 @@ interface SolverExports {
   alloc(len: number): number;
   dealloc(ptr: number, len: number): void;
   solve(json: number, len: number, ranges: number): number;
-  turn_start(json: number, len: number, ranges: number): number;
-  turn_run(iterations: number): number;
-  turn_finish(): number;
-  ranges_after_turn(json: number, len: number): number;
+  set_net(file: number, len: number): number;
+  start(json: number, len: number, ranges: number): number;
+  run(iterations: number): number;
+  finish(): number;
+  ranges_so_far(json: number, len: number): number;
   out_len(): number;
 }
 
 /** The WebAssembly solver (one instance; it keeps the hand's solves). */
 export class LiveSolver {
   private x: SolverExports;
-  constructor(instance: WebAssembly.Instance) {
+  /** `net`: the flop net's file (solver/nets/flop.bin). */
+  constructor(instance: WebAssembly.Instance, net: Uint8Array) {
     this.x = instance.exports as unknown as SolverExports;
+    const at = this.x.alloc(net.length);
+    new Uint8Array(this.x.memory.buffer, at, net.length).set(net);
+    const { error } = this.read(this.x.set_net(at, net.length));
+    this.x.dealloc(at, net.length);
+    if (error) throw new Error(error);
   }
 
   /** Solve the bot's river decision. */
@@ -72,28 +88,28 @@ export class LiveSolver {
     return this.send(v, iterations, (json, len) => this.withRanges(ranges, (r) => this.read(this.x.solve(json, len, r))));
   }
 
-  /** Start on the bot's turn decision, in place of any other still being
+  /** Start on the bot's flop or turn decision, in place of any other still being
    *  solved. No options yet, only the error if it can't be solved. */
-  startTurn(v: View, ranges: Ranges): LiveAnswer {
-    return this.send(v, 0, (json, len) => this.withRanges(ranges, (r) => this.read(this.x.turn_start(json, len, r))));
+  start(v: View, ranges: Ranges): LiveAnswer {
+    return this.send(v, 0, (json, len) => this.withRanges(ranges, (r) => this.read(this.x.start(json, len, r))));
   }
 
-  /** Run the turn solve some more. */
-  runTurn(iterations: number): void {
-    this.x.turn_run(iterations);
+  /** Run the solve some more. */
+  run(iterations: number): void {
+    this.x.run(iterations);
   }
 
-  /** The turn solve's answer, as it stands. The solver keeps the solve for
+  /** The flop or turn solve's answer, as it stands. The solver keeps the solve for
    *  the rest of the hand. */
-  finishTurn(): LiveAnswer {
-    return this.read(this.x.turn_finish());
+  finish(): LiveAnswer {
+    return this.read(this.x.finish());
   }
 
-  /** Both players' ranges for the river of a hand whose turn was solved
-   *  live, as the solves played it; null if it wasn't. */
-  rangesAfterTurn(v: View): Ranges | null {
+  /** Both players' ranges for the turn or river of a hand whose street before
+   *  was solved live, as the solves played it; null if it wasn't. */
+  rangesSoFar(v: View): Ranges | null {
     return this.send(v, 0, (json, len) => {
-      const at = this.x.ranges_after_turn(json, len);
+      const at = this.x.ranges_so_far(json, len);
       if (!at) return null;
       const r = new Float32Array(this.x.memory.buffer, at, 2 * HANDS);
       return { bot: r.slice(0, HANDS), human: r.slice(HANDS) };
@@ -140,16 +156,17 @@ export class LiveSolver {
   }
 }
 
-/** Solve the bot's turn decision an iteration at a time, with a `pause` in
- *  between. */
-export async function solveTurn(solver: LiveSolver, v: View, ranges: Ranges, pause: () => Promise<void>): Promise<LiveAnswer> {
-  const started = solver.startTurn(v, ranges);
+/** Solve the bot's flop or turn decision a little at a time (a flop's
+ *  iterations are quick), with a `pause` in between. */
+export async function solveInParts(solver: LiveSolver, v: View, ranges: Ranges, pause: () => Promise<void>): Promise<LiveAnswer> {
+  const started = solver.start(v, ranges);
   if (started.error) return started;
-  for (let i = 0; i < TURN_ITERATIONS; i++) {
+  const [iterations, step] = v.board.length === 3 ? [FLOP_ITERATIONS, 12] : [TURN_ITERATIONS, 1];
+  for (let i = 0; i < iterations; i += step) {
     if (i > 0) await pause();
-    solver.runTurn(1);
+    solver.run(step);
   }
-  return solver.finishTurn();
+  return solver.finish();
 }
 
 /** Both players' ranges at the start of the street being played, as the

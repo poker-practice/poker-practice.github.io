@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { handIndex, HAND_CARDS, HANDS, parseCard } from './cards';
 import { decide, type BotMove, type Solvers } from './engine';
-import { liveSeats, LiveSolver, TURN_ITERATIONS, type LiveAnswer } from './live';
+import { FLOP_ITERATIONS, liveSeats, LiveSolver, TURN_ITERATIONS, type LiveAnswer } from './live';
 import { replay, type HistAction, type View } from './replay';
 import { tableDecide, tableRanges, type TableData } from './table';
 
@@ -13,7 +13,8 @@ vi.setConfig({ testTimeout: 60_000 });
 vi.mock('./table', async (original) => ({ ...(await original<typeof import('./table')>()), tableDecide: vi.fn(), tableRanges: vi.fn() }));
 
 const wasm = new WebAssembly.Module(readFileSync(new URL('./generated/live_solver.wasm', import.meta.url)));
-const newSolver = () => new LiveSolver(new WebAssembly.Instance(wasm, {}));
+const net = readFileSync(new URL('../../solver/nets/flop.bin', import.meta.url));
+const newSolver = () => new LiveSolver(new WebAssembly.Instance(wasm, {}), net);
 
 // The button (the human, seat 0) raises and the big blind (the bot, seat 2)
 // calls; the flop is bet and called.
@@ -24,6 +25,9 @@ const BOARD = ['Js', '8h', '4d', '2c', '7s'].map(parseCard);
 function view(then: HistAction[], cards = 4, hole = ['Jh', '8s']): View {
   return { bot: 2, button: 0, stacks: Array(6).fill(200), hole: [parseCard(hole[0]), parseCard(hole[1])], board: BOARD.slice(0, cards), actions: [...TO_TURN, ...then], seed: 7n, human: 0 };
 }
+
+/** The bot's first decision on the flop, or after `then`. */
+const flop = (then: HistAction[] = []): View => ({ ...view([]), board: BOARD.slice(0, 3), actions: [...TO_TURN.slice(0, 6), ...then] });
 
 const data = {} as TableData; // the stand-ins don't read it
 const FROM_TABLE = { action: { type: 'check' }, dist: [], debug: {} } as unknown as Awaited<ReturnType<typeof tableDecide>>;
@@ -52,13 +56,16 @@ describe('liveSeats', () => {
   const seats = (v: View) => liveSeats(v, replay(v));
   const river = [act(2, 'check'), act(0, 'check')];
 
-  it('takes the turn and the river', () => {
+  it('takes the flop, the turn and the river', () => {
     expect(seats(view([]))).toEqual([0, 2]);
     expect(seats(view([act(2, 'check'), act(0, 'bet', 10)]))).toEqual([0, 2]);
     expect(seats(view(river, 5))).toEqual([0, 2]);
-    // Not the flop.
-    const flop = { ...view([]), board: BOARD.slice(0, 3), actions: TO_TURN.slice(0, 6) };
-    expect(seats(flop)).toBeNull();
+    expect(seats(flop())).toEqual([0, 2]);
+    // Not before it, and not with more chips left than the net has seen (45
+    // times the pot of 11).
+    expect(seats({ ...flop(), board: [], actions: TO_TURN.slice(0, 5) })).toBeNull();
+    expect(seats({ ...flop(), stacks: Array(6).fill(500) })).toEqual([0, 2]);
+    expect(seats({ ...flop(), stacks: Array(6).fill(501) })).toBeNull();
   });
 
   it('is only for the human and one bot since the street began', () => {
@@ -94,7 +101,7 @@ describe('deciding live', () => {
     // It calls: the river's ranges come from the turn's solves, not the table.
     vi.mocked(tableRanges).mockClear();
     const river = view([...bet, act(2, 'call', 13)], 5);
-    const played = solver.rangesAfterTurn(river)!;
+    const played = solver.rangesSoFar(river)!;
     const own = handIndex(river.hole[0], river.hole[1]);
     const p = (m: BotMove, type: string) => answerOf(m).options.find((o) => o.type === type)!.prob;
     expect(played.bot[own]).toBeCloseTo(p(first, 'check') * p(second, 'call'), 5);
@@ -104,6 +111,26 @@ describe('deciding live', () => {
     expect(third.live).toBe(true);
     expect(tableRanges).not.toHaveBeenCalled();
     expect(answerOf(third).exploitabilityPct).toBeLessThan(2);
+    expect(tableDecide).not.toHaveBeenCalled();
+  });
+
+  it('solves the flop, then the turn from what the flop told', async () => {
+    const pause = vi.fn(async () => {});
+    const first = await decide(flop(), data, solvers, { pause, random: () => 0 });
+    expect(first).toMatchObject({ live: true, action: { type: 'check' } });
+    expect(answerOf(first)).toMatchObject({ iterations: FLOP_ITERATIONS, solves: 1 });
+    expect(pause).toHaveBeenCalledTimes(FLOP_ITERATIONS / 12 - 1);
+    expect(vi.mocked(tableRanges).mock.calls.at(-1)!.slice(1, 3)).toEqual([6, [0, 2]]);
+    const bet = [act(2, 'check'), act(0, 'bet', 7)];
+    const second = await decide(flop(bet), data, solvers);
+    expect(second.live).toBe(true);
+    const turn = { ...view([]), actions: [...TO_TURN.slice(0, 6), ...bet, act(2, 'call', 7)] };
+    const own = handIndex(turn.hole[0], turn.hole[1]);
+    const p = (m: BotMove, type: string) => answerOf(m).options.find((o) => o.type === type)!.prob;
+    expect(solver.rangesSoFar(turn)!.bot[own]).toBeCloseTo(p(first, 'check') * p(second, 'call'), 5);
+    vi.mocked(tableRanges).mockClear();
+    expect((await decide(turn, data, solvers)).live).toBe(true);
+    expect(tableRanges).not.toHaveBeenCalled();
     expect(tableDecide).not.toHaveBeenCalled();
   });
 
@@ -128,7 +155,7 @@ describe('deciding live', () => {
   });
 
   it('plays the table, and gets a new solver, when the solver crashes', async () => {
-    solver.runTurn = () => {
+    solver.run = () => {
       throw new WebAssembly.RuntimeError('unreachable');
     };
     const m = await decide(view([]), data, solvers);

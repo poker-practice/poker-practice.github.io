@@ -1,10 +1,9 @@
 // A bot's decision, as the 6-max engine makes it (`Engine::decide`): solved
-// live on the river, and on the turn if the player has turned that on, when
-// the pot has been just the bot and the human since the street began;
-// otherwise (or if the solve fails) from the table.
+// live after the flop when the pot has been just the bot and the human since
+// the street began; otherwise (or if the solve fails) from the table.
 import type { Action } from '../engine/game';
 import { handIndex } from './cards';
-import { liveRanges, liveSeats, solveTurn, type LiveAnswer, type LiveSolver, type Ranges } from './live';
+import { liveRanges, liveSeats, solveInParts, type LiveAnswer, type LiveSolver, type Ranges } from './live';
 import { replay, type View } from './replay';
 import { sample, tableDecide, type Debug, type TableData } from './table';
 
@@ -34,7 +33,7 @@ export interface Solvers {
 }
 
 export interface DecideOptions {
-  /** Runs between the iterations of a turn solve, to let other work in. */
+  /** Runs between the parts of a flop or turn solve, to let other work in. */
   pause?: () => Promise<void>;
   random?: () => number;
 }
@@ -47,9 +46,9 @@ export async function decide(v: View, data: TableData, solvers: Solvers, options
   if (seats) {
     try {
       const solver = await solvers.get();
-      const played = s.street === 'river' ? solver.rangesAfterTurn(v) : null;
+      const played = solver.rangesSoFar(v);
       const ranges = withOwnHand(v, played ?? (await liveRanges(v, s, seats, data)));
-      const a = s.street === 'turn' ? await solveTurn(solver, v, ranges, pause) : solver.river(v, ranges);
+      const a = s.street === 'river' ? solver.river(v, ranges) : await solveInParts(solver, v, ranges, pause);
       if (!a.error) {
         const dist = a.options.map((o) => [{ type: o.type, ...(o.amount === undefined ? {} : { amount: o.amount }) } as Action, o.prob] as [Action, number]);
         return { action: sample(dist, random()), live: true, debug: { live: a } };
@@ -68,8 +67,8 @@ export async function decide(v: View, data: TableData, solvers: Solvers, options
 
 /** The bot's own hand always counts in its range, if only a little: with no
  *  weight the solver would have no strategy for it. The table can rule a hand
- *  out when the turn was solved live and the solve is gone (or didn't make
- *  every decision), because the table plays the turn differently. */
+ *  out when the street before was solved live and the solve is gone (or didn't
+ *  make every decision), because the table plays it differently. */
 function withOwnHand(v: View, ranges: Ranges): Ranges {
   const own = handIndex(v.hole[0], v.hole[1]);
   ranges.bot[own] ||= ranges.bot.reduce((a, b) => Math.max(a, b), 0) * 1e-6;

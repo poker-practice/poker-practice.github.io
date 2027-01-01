@@ -121,6 +121,13 @@ impl F4 {
         F4(imp::where_positive(by.0, imp::div(self.0, by.0), imp::ZERO))
     }
 
+    /// The four numbers' sum, in a fixed order.
+    #[inline(always)]
+    pub fn total(self) -> f32 {
+        let [a, b, c, d] = self.lanes();
+        a + b + c + d
+    }
+
     /// 0 where `of` is above 0, else `self`.
     #[inline(always)]
     pub fn unless(self, of: F4) -> F4 {
@@ -156,4 +163,18 @@ impl Mul for F4 {
     fn mul(self, o: F4) -> F4 {
         F4(imp::mul(self.0, o.0))
     }
+}
+
+/// Vectors seen as plain numbers.
+#[inline(always)]
+pub fn floats(x: &[F4]) -> &[f32] {
+    // SAFETY: an F4 is four f32s in a row (`repr(transparent)` over a vector
+    // or an array of them) and is aligned at least as strictly.
+    unsafe { std::slice::from_raw_parts(x.as_ptr().cast(), x.len() * LANES) }
+}
+
+#[inline(always)]
+pub fn floats_mut(x: &mut [F4]) -> &mut [f32] {
+    // SAFETY: as in `floats`; every bit pattern is a valid f32 and F4.
+    unsafe { std::slice::from_raw_parts_mut(x.as_mut_ptr().cast(), x.len() * LANES) }
 }

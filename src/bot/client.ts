@@ -98,10 +98,10 @@ function wireView(s: EngineState): WireView {
   };
 }
 
-/** The bot to act's decision is solved live (just it and the human, on the
- *  turn or river). */
+/** The bot to act's decision is solved live (just it and the human,
+ *  after the flop). */
 export function isLiveSolve(s: EngineState): boolean {
-  if (s.phase !== 'betting' || (s.street !== 'river' && s.street !== 'turn')) return false;
+  if (s.phase !== 'betting' || s.street === 'preflop') return false;
   const w = wireView(s);
   const v = { ...w, hole: [parseCard(w.hole[0]), parseCard(w.hole[1])] as [number, number], board: w.board.map(parseCard), seed: fnv1a64(w.handId) };
   try {
@@ -123,8 +123,7 @@ export async function bestMove(s: EngineState): Promise<Action> {
 /** A street was dealt (or a hand began): fetch what the bots will need. */
 export function warm(s: EngineState): void {
   const human = humanSeat(s);
-  const live = s.street === 'river' || s.street === 'turn';
-  const solver = live && human !== null && s.players[human].status === 'active';
+  const solver = s.street !== 'preflop' && human !== null && s.players[human].status === 'active';
   call({ kind: 'warm', board: s.community.map((c) => c.id), solver }).catch(() => {});
 }
 

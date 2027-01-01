@@ -28,8 +28,8 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   players still in take back that street's bets and split the rest of the pot by
   their equity, and you can deal the next hand. When the split takes a moment to
   work out (before the flop), the table says so. See [Rules](#rules--setup).
-- **Live solving**: when it's just you and one bot by the turn, the bot works
-  out its turn and river decisions on the spot. A turn decision takes a few
+- **Live solving**: when it's just you and one bot by the flop, the bot works
+  out its decisions from there on the spot. A turn decision takes a few
   seconds.
 - **Auto-rebuy** (in Settings, off unless you turn it on): anyone who busts,
   you included, rebuys for a full $200 before the next hand, and the first
@@ -127,6 +127,13 @@ thread:
    with a full table and 8 s with two players left, who play far more hands.
    The river is then solved from the ranges the turn's solve leads to.
 
+5. **Flop solve**: the same on the flop, 240 iterations over the flop's betting
+   (33%, 75% or 150% of the pot, raises of a pot, all-in). Instead of playing
+   out the turn and river, the solver asks a small neural net
+   (`solver/nets/flop.bin`, 4.7 MB) what every hand is worth when the turn card
+   comes. It takes about a second. With more than 45 times the pot left to bet,
+   more than the net has seen, the strategy plays the flop.
+
 The strategy (34 GB) and card-group tables (7.7 GB) can't ship with the app.
 They are cut into small zstd pieces, packed into content-named files in a
 Cloudflare R2 bucket, and served by a small Cloudflare Worker (`worker/`). A
@@ -134,7 +141,7 @@ decision fetches just the few pieces it needs (and the browser keeps them).
 
 The TypeScript engine is checked against the box's engine (`sixmax serve`)
 on a corpus of 5,300 spots (`tools/parity/`): table decisions match exactly,
-river solves within 1e-4. Turn solves are checked by the solver's own tests:
+river solves within 1e-4. Flop and turn solves are checked by the solver's own tests:
 what each line is worth against the rules engine, and how little a perfect
 opponent could win from the result.
 
@@ -233,7 +240,7 @@ scripts/
   simulate.ts           headless random-bot sanity check
   icon.svg              app icon art; render-icons.sh renders the PNGs
   build-solver.mjs      builds solver/ into src/bot/generated/
-solver/                 the live solver, turn and river (Rust → WebAssembly)
+solver/                 the live solver (Rust → WebAssembly) and its flop net
 worker/                 the Cloudflare Worker serving the bots' data
 tools/
   raw/, export/         unpack, export, verify and upload the data

@@ -1,6 +1,7 @@
 // The bots' worker: the TypeScript engine, the WebAssembly solver and the
 // data reader, off the main thread (client.ts talks to it).
 import wasmUrl from './generated/live_solver.wasm?url';
+import netUrl from '../../solver/nets/flop.bin?url';
 import { parseCard } from './cards';
 import { CorruptPiece, ExportData, type Source } from './data';
 import { DataError, decide, type Solvers } from './engine';
@@ -65,13 +66,16 @@ function getData(): Promise<ExportData> {
 }
 
 async function loadSolver(): Promise<LiveSolver> {
-  try {
-    const { instance } = await WebAssembly.instantiateStreaming(fetch(wasmUrl), {});
-    return new LiveSolver(instance);
-  } catch {
-    const bytes = await (await fetch(wasmUrl)).arrayBuffer();
-    return new LiveSolver((await WebAssembly.instantiate(bytes, {})).instance);
-  }
+  const bytes = async (url: string) => {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`${url}: ${r.status}`);
+    return r.arrayBuffer();
+  };
+  const [net, { instance }] = await Promise.all([
+    bytes(netUrl),
+    WebAssembly.instantiateStreaming(fetch(wasmUrl), {}).catch(async () => WebAssembly.instantiate(await bytes(wasmUrl), {})),
+  ]);
+  return new LiveSolver(instance, new Uint8Array(net));
 }
 
 let solver: Promise<LiveSolver> | null = null;
