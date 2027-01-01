@@ -1,7 +1,7 @@
 // Running a hand forward through the bots' moves, showing each as it
 // arrives. Kept apart from the React hook so it can be tested with a fake
 // bot.
-import { advanceStreet, applyAction, endHand } from "../engine/game";
+import { advanceStreet, applyAction, endHand, returnBets } from "../engine/game";
 import type { Action, EngineState } from "../engine/game";
 
 // The bots' engine as advance() uses it (bot/client.ts in the app).
@@ -52,6 +52,11 @@ export interface Hooks {
   // Whether busted players rebuy before the next hand (EngineState.rebuys).
   // Asked as each street ends, so a change applies to the hand being played.
   rebuys(): boolean;
+  // The human folded, and the pot is being split by equity: it takes a moment
+  // (true), and then it's done (false).
+  onSplitting(splitting: boolean): void;
+  // endHand when it takes that moment (engine/endHandClient.ts in the app).
+  endHandAway(s: EngineState): Promise<EngineState>;
 }
 
 let thinkId = 0;
@@ -79,7 +84,19 @@ const playersIn = (s: EngineState) => s.players.filter((p) => p.status === "acti
 export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promise<EngineState> {
   let s = state;
   if (humanFolded(s)) {
-    s = endHand({ ...s, rebuys: hooks.rebuys() });
+    s = { ...s, rebuys: hooks.rebuys() };
+    const table = returnBets(s);
+    if (s.street === "preflop" && playersIn(s) > 1 && table.pot > 0) {
+      // A pot to split before the flop: over a million boards to count. The
+      // table shows the bets back and the pot that's left until that's done.
+      hooks.onState(table);
+      hooks.onSplitting(true);
+      s = await hooks.endHandAway(s);
+      if (hooks.cancelled()) return s;
+      hooks.onSplitting(false);
+    } else {
+      s = endHand(s);
+    }
     hooks.onState(s);
     return s;
   }

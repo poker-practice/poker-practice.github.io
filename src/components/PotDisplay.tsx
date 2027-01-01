@@ -11,6 +11,8 @@ interface PotDisplayProps {
   collected: number;
   // Everything in the middle including this street's bets ("Pot N" label).
   liveTotal: number;
+  // No labels: on a phone, the result box is in their place.
+  chipsOnly: boolean;
 }
 
 function potName(i: number): string {
@@ -18,16 +20,18 @@ function potName(i: number): string {
   return i === 1 ? "Side pot" : `Side pot ${i}`;
 }
 
-export default function PotDisplay({ pots, collected, liveTotal }: PotDisplayProps) {
+export default function PotDisplay({ pots, collected, liveTotal, chipsOnly }: PotDisplayProps) {
   const layout = useLayout();
   if (liveTotal === 0) return null;
 
   return (
     <>
-      <div className="pot-label" style={at(layout.potLabel)}>
-        <span className="pot-word">Pot</span> {dollars(liveTotal)}
-      </div>
-      {pots.length > 1 && (
+      {!chipsOnly && (
+        <div className="pot-label" style={at(layout.potLabel)}>
+          <span className="pot-word">Pot</span> {dollars(liveTotal)}
+        </div>
+      )}
+      {!chipsOnly && pots.length > 1 && (
         <div className="side-pots" style={at(layout.sidePots)}>
           {pots.map((pot, i) => (
             <span key={i} className="side-pot">

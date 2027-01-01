@@ -26,7 +26,8 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   before each new card and before a showdown, so you can follow the hand.
 - **Folding ends the hand**: the bots don't play it out without you. The
   players still in take back that street's bets and split the rest of the pot by
-  their equity, and you can deal the next hand. See [Rules](#rules--setup).
+  their equity, and you can deal the next hand. When the split takes a moment to
+  work out (before the flop), the table says so. See [Rules](#rules--setup).
 - **Live solving on the turn** (in Settings, off unless you turn it on): when
   it's just you and one bot by the turn, the bot solves its turn decisions on
   the spot, as it always does on the river. It plays better that way, and takes
@@ -291,6 +292,8 @@ src/
     equity.ts           each hand's exact share of the pots, for a hand that
                         ends when you fold
     game.ts             pure NLHE rules — no React, no side effects
+    endHandClient.ts    ending a hand in a worker (endHand.worker.ts), when
+                        its split would hold up the page
     random.ts           a random bot (used by simulate)
     saved.ts            the match saved in localStorage between hands
     adapt.ts            maps engine state <-> the UI's GameState / BetAction

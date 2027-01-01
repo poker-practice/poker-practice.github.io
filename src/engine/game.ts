@@ -644,33 +644,43 @@ export function advanceStreet(state: EngineState): EngineState {
   };
 }
 
+// What a player takes back when the human's fold ends the hand: if they're still
+// in, all they bet on this street.
+function takesBack(p: EnginePlayer): number {
+  return p.status === "folded" ? 0 : p.bet;
+}
+
+// The table once the human's fold has ended the hand with others still in, but
+// for who wins the pot. The others have back what they bet on this street,
+// called or not (before the flop, the blinds too). The pot is the rest: the
+// chips from the earlier streets, and all that folded players put in.
+export function returnBets(state: EngineState): EngineState {
+  const players = state.players.map((p) => ({
+    ...p,
+    stack: p.stack + takesBack(p),
+    commit: p.commit - takesBack(p),
+    bet: 0,
+  }));
+  const pot = players.reduce((sum, p) => sum + p.commit, 0);
+  const log = state.log.slice();
+  for (const p of state.players) if (takesBack(p) > 0) log.push(`${p.name} gets back ${takesBack(p)}`);
+  return { ...state, players, pot, toAct: -1, log };
+}
+
 // End the hand where it stands, once the human has folded: no one bets any more
 // and no more cards come. If one player is left, they take the pot as ever.
-//
-// Otherwise the players still in get back what they bet on this street, called
-// or not (before the flop, the blinds too). The pots are the rest: the chips
-// from the earlier streets, and all that folded players put in. They're split by
-// equity, or go to showdown if the river's betting was done.
+// Otherwise this street's bets go back (returnBets), and the pots that are left
+// are split by equity, or go to showdown if the river's betting was done.
 export function endHand(state: EngineState): EngineState {
   if (stillIn(state.players).length === 1) return advanceStreet(state);
 
-  const back = (p: EnginePlayer) => (p.status === "folded" ? 0 : p.bet);
-  const pots = buildPots(state.players, (p) => p.commit - back(p));
-  const players = state.players.map((p) => ({
-    ...p,
-    stack: p.stack + back(p),
-    commit: p.commit - back(p),
-    bet: 0,
-  }));
-  const log = state.log.slice();
-  for (const p of state.players) if (back(p) > 0) log.push(`${p.name} gets back ${back(p)}`);
-  const left = { ...state, players, log };
-
+  const left = returnBets(state);
+  const pots = buildPots(state.players, (p) => p.commit - takesBack(p));
   const closed = state.phase === "street-complete";
   if (closed && state.street === "river") return settle(left, pots, true);
   // With no betting left to come (at most one of them isn't all-in), the hands
   // are face up, as for any all-in.
-  const canAct = players.filter((p) => p.status === "active");
+  const canAct = left.players.filter((p) => p.status === "active");
   return splitByEquity(left, pots, closed && canAct.length < 2);
 }
 

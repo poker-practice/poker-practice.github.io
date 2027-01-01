@@ -18,6 +18,35 @@
   line-height: 1.35;
 }
 
+/* "Calculating equity…", until the result is known. It's there at once, but dim
+   at first, so that a quick count doesn't flash it. */
+.hand-result.is-pending {
+  animation: pending-in 0.25s ease-in;
+}
+
+.is-pending .winner-line {
+  color: #d3e0db;
+  animation: pending 0.7s ease-in-out 0.3s infinite alternate;
+}
+
+@keyframes pending-in {
+  from {
+    opacity: 0.4;
+  }
+}
+
+@keyframes pending {
+  to {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-pending .winner-line {
+    animation: none;
+  }
+}
+
 .game-over-line {
   margin-top: 4px;
   padding-top: 4px;

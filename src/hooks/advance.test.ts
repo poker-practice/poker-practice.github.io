@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createDeck } from '../engine/cards';
-import { applyAction, createTable, legalActions, startHand, type Action, type EngineState } from '../engine/game';
+import { applyAction, createTable, endHand, legalActions, startHand, type Action, type EngineState } from '../engine/game';
 import { advance, AdvanceError, BAR_DELAY_MS, STREET_PAUSE_MS, type Bot, type Thinking } from './advance';
 
 // A bot that checks or calls, after `delay` ms (or fails on the n-th move).
@@ -20,12 +20,16 @@ function fakeBot(opts: { delay?: number; live?: boolean; failAt?: number } = {})
   return bot;
 }
 
+// How long it takes here to split a pot before the flop.
+const SPLIT_MS = 500;
+
 // `pace` can be changed while it runs: the minimum thinking time (ms),
 // whether a newer run took over, and whether busted players rebuy.
 function run(bot: Bot, start = startHand(createTable()), pace: { min: number; cancelled: boolean; rebuys?: boolean } = { min: 0, cancelled: false }) {
   const states: EngineState[] = [];
   const times: number[] = []; // when each state came, from the start
   const thinks: (Thinking | null)[] = [];
+  const splits: [boolean, number][] = []; // and when
   const t0 = performance.now();
   const done = advance(start, bot, {
     onState: (s) => {
@@ -36,8 +40,13 @@ function run(bot: Bot, start = startHand(createTable()), pace: { min: number; ca
     cancelled: () => pace.cancelled,
     minThinkMs: () => pace.min,
     rebuys: () => pace.rebuys ?? false,
+    onSplitting: (on) => splits.push([on, Math.round(performance.now() - t0)]),
+    endHandAway: async (s) => {
+      await new Promise((r) => setTimeout(r, SPLIT_MS));
+      return endHand(s);
+    },
   });
-  return { done, states, times, thinks, pace };
+  return { done, states, times, thinks, splits, pace };
 }
 
 // The human up preflop, the bots before them having called.
@@ -138,6 +147,7 @@ describe('once the human folds', () => {
         expect(r.states).toEqual([end]);
         expect(r.times).toEqual([0]);
         expect(r.thinks).toEqual([]);
+        expect(r.splits).toEqual([]);
         expect(bot.moves).toBe(0);
         expect(bot.warm).not.toHaveBeenCalled();
         expect(end.phase).toBe('hand-over');
@@ -147,6 +157,46 @@ describe('once the human folds', () => {
         expect(end.players.reduce((sum, p) => sum + p.stack, 0)).toBe(1200);
       }
     }
+  });
+
+  // You limp, the next player makes it $10 and everyone calls. You fold, which
+  // leaves your $2 to split.
+  async function limpFold(): Promise<EngineState> {
+    let s = applyAction(await toHuman(), { type: 'call' });
+    s = applyAction(s, { type: 'raise', amount: 10 });
+    while (!s.players[s.toAct].isHuman) s = applyAction(s, { type: 'call' });
+    return applyAction(s, { type: 'fold' });
+  }
+
+  it('shows the bets back at once while a pot is split before the flop', async () => {
+    const start = await limpFold();
+    const bot = fakeBot();
+    const r = run(bot, start);
+    // In the same step: the others have their $10, and no one is up.
+    expect(r.states).toHaveLength(1);
+    const [table] = r.states;
+    expect(table.players.map((p) => p.stack)).toEqual([198, 200, 200, 200, 200, 200]);
+    expect(table.players.every((p) => p.bet === 0)).toBe(true);
+    expect(table).toMatchObject({ pot: 2, toAct: -1, results: null });
+    expect(r.splits).toEqual([[true, 0]]);
+    // The split follows once it's worked out.
+    await vi.advanceTimersByTimeAsync(SPLIT_MS - 1);
+    expect(r.states).toHaveLength(1);
+    await vi.runAllTimersAsync();
+    const end = await r.done;
+    expect(r.states).toEqual([table, end]);
+    expect(r.splits).toEqual([[true, 0], [false, SPLIT_MS]]);
+    expect(end).toEqual(endHand(start));
+    expect(bot.moves).toBe(0);
+  });
+
+  it("drops the split if a newer run took over meanwhile", async () => {
+    const r = run(fakeBot(), await limpFold());
+    r.pace.cancelled = true;
+    await vi.runAllTimersAsync();
+    await r.done;
+    expect(r.states).toHaveLength(1);
+    expect(r.splits).toEqual([[true, 0]]);
   });
 });
 

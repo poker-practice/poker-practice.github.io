@@ -6,7 +6,7 @@ import { useSetting } from "./settings/store";
 
 // The table and its Settings page: shown in the tab that's playing (App).
 export default function Game() {
-  const { gameState, dealHand, performAction, newGame, gameOver, isProcessingBots, retry, thinking, engineError } = useGameState();
+  const { gameState, dealHand, performAction, newGame, gameOver, isProcessingBots, retry, thinking, splitting, engineError } = useGameState();
   const [showCards, setShowCards] = useSetting("showCards");
   const settings = useSettingsRoute();
 
@@ -22,6 +22,7 @@ export default function Game() {
         faceUp={showCards}
         onToggleFaceUp={() => setShowCards(!showCards)}
         thinking={thinking}
+        splitting={splitting}
         engineError={engineError}
         onRetry={retry}
         onOpenSettings={settings.show}

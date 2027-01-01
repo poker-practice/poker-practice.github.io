@@ -32,6 +32,8 @@ interface GameTableProps {
   onToggleFaceUp?: () => void;
   // The bot whose move is pending (drives the thinking bar on its seat).
   thinking?: Thinking | null;
+  // You folded, and the pot is being split by equity.
+  splitting?: boolean;
   // Why the bots can't move, with a way to try again.
   engineError?: string | null;
   onRetry?: () => void;
@@ -89,6 +91,7 @@ export default function GameTable({
   faceUp = false,
   onToggleFaceUp,
   thinking = null,
+  splitting = false,
   engineError = null,
   onRetry,
   onOpenSettings,
@@ -125,6 +128,7 @@ export default function GameTable({
                 pots={gameState.pots}
                 collected={gameState.totalPot}
                 liveTotal={liveTotalPot}
+                chipsOnly={splitting}
               />
               <CommunityCards cards={gameState.communityCards} />
 
@@ -149,8 +153,9 @@ export default function GameTable({
                   thinking={thinking && thinking.seat === p.seat ? thinking : null}
                 />
               ))}
-              {handOver && (
+              {(handOver || splitting) && (
                 <HandResult
+                  splitting={splitting}
                   winners={gameState.winners}
                   players={gameState.players}
                   splitPot={gameState.splitPot}

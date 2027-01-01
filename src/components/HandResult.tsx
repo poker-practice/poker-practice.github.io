@@ -5,6 +5,8 @@ import { useLayout } from "./LayoutContext";
 import "./HandResult.css";
 
 interface HandResultProps {
+  // The result is still being worked out (the pot is split by equity).
+  splitting: boolean;
   // Each player who came out ahead, with what they gained in the hand.
   winners: Winner[];
   players: Player[];
@@ -13,8 +15,22 @@ interface HandResultProps {
   gameOverMessage: string | null;
 }
 
-export default function HandResult({ winners, players, splitPot, betsReturned, gameOverMessage }: HandResultProps) {
+export default function HandResult({
+  splitting,
+  winners,
+  players,
+  splitPot,
+  betsReturned,
+  gameOverMessage,
+}: HandResultProps) {
   const layout = useLayout();
+  if (splitting) {
+    return (
+      <div className="hand-result is-pending" style={at(layout.result)}>
+        <div className="winner-line">Calculating equity…</div>
+      </div>
+    );
+  }
   if (winners.length === 0 && !splitPot && !betsReturned && !gameOverMessage) return null;
 
   return (

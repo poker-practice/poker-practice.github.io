@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from "react";
 import type { BetAction, GameState } from "../types";
 import { createTable, startHand, applyAction } from "../engine/game";
 import type { EngineState } from "../engine/game";
+import { endHandAway, loadEndHand } from "../engine/endHandClient";
 import { loadTable, saveTable } from "../engine/saved";
 // The bots' engine: the CFR strategy and live solver, in a worker
 // (engine/random.ts is the original random bot, no longer used).
@@ -42,12 +43,14 @@ export function useGameState(): {
   gameOver: boolean;
   isProcessingBots: boolean;
   thinking: Thinking | null;
+  splitting: boolean;
   engineError: string | null;
 } {
   const [engine, setEngine] = useState<EngineState>(() => loadTable(getSettings().autoRebuy));
   const [busy, setBusy] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [thinking, setThinking] = useState<Thinking | null>(null);
+  const [splitting, setSplitting] = useState(false);
   const engineRef = useRef(engine);
   // Bumped by every new run (and New Game): a bot run that finishes after
   // it has been superseded is discarded.
@@ -90,6 +93,8 @@ export function useGameState(): {
           cancelled: () => !current(),
           minThinkMs: () => getSettings().minThinkSeconds * 1000,
           rebuys: () => getSettings().autoRebuy,
+          onSplitting: (on) => current() && setSplitting(on),
+          endHandAway,
         });
       } catch (err) {
         if (!current()) return;
@@ -98,6 +103,7 @@ export function useGameState(): {
       }
       if (!current()) return;
       setThinking(null);
+      setSplitting(false);
       setBusy(false);
     },
     [set],
@@ -107,7 +113,10 @@ export function useGameState(): {
     const s = engineRef.current;
     if (busy || engineError || (s.phase !== "waiting" && s.phase !== "hand-over")) return;
     const next = startHand({ ...s, rebuys: getSettings().autoRebuy });
-    if (next.phase === "betting") bots.warm(next);
+    if (next.phase === "betting") {
+      bots.warm(next);
+      loadEndHand();
+    }
     void run(next);
   }, [busy, engineError, run]);
 
@@ -132,6 +141,7 @@ export function useGameState(): {
     set(createTable());
     setBusy(false);
     setThinking(null);
+    setSplitting(false);
     setEngineError(null);
   }, [set]);
 
@@ -144,6 +154,7 @@ export function useGameState(): {
     gameOver: engine.phase === "match-over",
     isProcessingBots: busy,
     thinking,
+    splitting,
     engineError,
   };
 }

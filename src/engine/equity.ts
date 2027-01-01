@@ -3,9 +3,10 @@
 // hands and the board are known: a card someone folded counts as still to come.
 //
 // It's exact: every board is dealt, none sampled. That's 1 on the river and
-// about 1,000 on the flop, but before it 1.7 million with two hands, which take
-// about 0.1 s. evaluator.ts would need a minute for those, so hands are ranked
-// here by `strength`, on cards as bits; the tests check that the two agree.
+// about 1,000 on the flop, but before it 1.7 million with two hands. They take
+// about 0.1 s on a laptop, so the app counts those in a worker
+// (endHandClient.ts). evaluator.ts would need a minute, so hands are ranked here
+// by `strength`, on cards as bits; the tests check that the two agree.
 
 import { createDeck } from "./cards";
 import type { Card } from "./cards";
