@@ -2,7 +2,7 @@ use rand::rngs::SmallRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 
-use crate::cards::{parse, Card};
+use crate::cards::{parse, rank, Card};
 use crate::hand_eval::eval7;
 use crate::live::{eligible, Live, Request};
 use crate::menu::LiveMenu;
@@ -85,6 +85,19 @@ fn blinds_only(street: Street, seed: u64) -> State {
 
 fn random_ranges(rng: &mut SmallRng) -> [Vec<f32>; 2] {
     ranges_without(rng, 0.4)
+}
+
+/// Every hand of these ranks ("KQ", "TT"), whatever its suits.
+fn hands_of(ranks: &[&str]) -> Vec<f32> {
+    let value = |c: u8| b"23456789TJQKA".iter().position(|&x| x == c).unwrap() as u8 + 2;
+    let wanted: Vec<[u8; 2]> = ranks.iter().map(|r| [value(r.as_bytes()[0]), value(r.as_bytes()[1])]).collect();
+    holes()
+        .iter()
+        .map(|&[a, b]| {
+            let (a, b) = (rank(a), rank(b));
+            (wanted.contains(&[a, b]) || wanted.contains(&[b, a])) as u8 as f32
+        })
+        .collect()
 }
 
 /// Random weights, this share of them 0.
@@ -248,15 +261,69 @@ fn river_solves_converge_and_are_deterministic() {
         let pct = late / g.pot as f64 * 100.0;
         assert!(late < early, "{early} -> {late}");
         eprintln!("river seed {seed}: pot {} dead {} nodes {}: {:.2}% -> {pct:.2}% of the pot", g.pot, g.dead, g.decisions(), early / g.pot as f64 * 100.0);
-        // Single solves wander (the heads-up engine saw excursions to several
-        // percent on random spots); the limped 4-chip pot with 200bb behind
-        // is the harshest in pot terms (7.9% there is 0.3 chips).
-        let bound = if g.pot <= 4 { 10.0 } else { 3.0 };
-        assert!(pct < bound, "seed {seed}: exploitability {pct}% of the pot after 600 iterations");
+        // The limped 4-chip pot with 200bb behind is the harshest: 0.42%.
+        assert!(pct < 1.0, "seed {seed}: exploitability {pct}% of the pot after 600 iterations");
         let mut b = Solver::new(&g, &s.community, ranges, vec![]);
         b.run(600);
         assert_eq!(a.strategy(0), b.strategy(0), "same inputs, same strategy");
     }
+}
+
+/// Pot 32 (6 of it dead) and 187 behind, with K-5-5-A on the board. The first
+/// player has a pair of aces or kings and gives up betting big within a few
+/// iterations; the other one has full houses.
+fn full_houses(street: Street) -> (State, Vec<Card>, [Vec<f32>; 2]) {
+    let script = [Do::To(5), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive, Do::Passive, Do::To(8), Do::Passive, Do::Fold];
+    let s = scripted(street, 1, [200; SEATS], &script).unwrap();
+    let board = ["Kh", "5c", "5h", "Ah", "7c"].map(card);
+    (s, board[..if street == Street::Turn { 4 } else { 5 }].to_vec(), [hands_of(&["KQ", "AQ"]), hands_of(&["AA", "KK", "QQ", "AK"])])
+}
+
+/// How often the second player folds aces full to each of the first player's
+/// bets, given the strategies of a solve of `full_houses`.
+fn aces_full_folded(g: &Subgame, strategy: impl Fn(u32) -> Vec<f32>) -> Vec<(i32, f32)> {
+    let (root, aces) = (&g.nodes[0], hand([card("Ad"), card("Ac")]));
+    let bets = g.records(root).iter().zip(g.children(root)).skip(1);
+    bets.map(|(&(_, to), &reply)| {
+        assert_eq!(g.actions(&g.nodes[reply as usize])[0].kind, ActionType::Fold);
+        (to, strategy(reply)[aces])
+    })
+    .collect()
+}
+
+/// A solve keeps learning the answer to a bet after the opponent has given
+/// the bet up, and the answer's average keeps up with it. (When lines the
+/// opponent didn't take were left out of an iteration, the average stayed
+/// what it was in the first few: aces full folded to an all-in half the
+/// time.)
+#[test]
+fn bets_the_opponent_gives_up_are_still_answered_well() {
+    let (s, board, ranges) = full_houses(Street::River);
+    let g = subgame::build(&s, &[], &LiveMenu::river()).unwrap();
+    assert_eq!((g.pot, g.dead), (32, 6));
+    let mut sv = Solver::new(&g, &board, ranges, vec![]);
+    sv.run(400);
+    let folded = aces_full_folded(&g, |i| sv.strategy(i));
+    eprintln!("river: aces full fold {folded:?}");
+    assert!(folded.len() >= 5 && folded.iter().all(|x| x.1 < 1e-3), "aces full fold: {folded:?}");
+    let pct = sv.exploitability() / g.pot as f64 * 100.0;
+    eprintln!("river: {pct:.3}% of the pot");
+    assert!(pct < 0.1, "{pct}% of the pot");
+}
+
+/// The same on the turn.
+#[test]
+fn turn_bets_the_opponent_gives_up_are_still_answered_well() {
+    let (s, board, ranges) = full_houses(Street::Turn);
+    let g = subgame::build(&s, &[], &LiveMenu::turn()).unwrap();
+    let mut sv = TurnSolver::new(g, &board[..].try_into().unwrap(), &ranges, vec![], true);
+    sv.run(150);
+    let folded = aces_full_folded(&sv.g, |i| sv.strategy(i));
+    eprintln!("turn: aces full fold {folded:?}");
+    assert!(folded.len() >= 3 && folded.iter().all(|x| x.1 < 1e-3), "aces full fold: {folded:?}");
+    let pct = sv.exploitability() / sv.g.pot as f64 * 100.0;
+    eprintln!("turn: {pct:.3}% of the pot");
+    assert!(pct < 0.1, "{pct}% of the pot");
 }
 
 #[test]

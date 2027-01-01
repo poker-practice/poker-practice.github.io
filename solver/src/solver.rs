@@ -8,6 +8,11 @@
 //! traverser's counterfactual values per hand. Updates alternate between the
 //! players within an iteration.
 //!
+//! Every line is walked every iteration, also those the opponent doesn't take
+//! at the moment. They teach the traverser nothing (`terminal` returns zeros
+//! there), but each iteration's strategy has to go into its averages: they are
+//! what it plays if the opponent takes the line after all.
+//!
 //! Payoffs include the dead money of players who folded earlier in the hand
 //! (`Subgame::dead`): the winner of a fold takes it, and a showdown splits
 //! it, so a showdown for `s` chips each pays `s + dead/2` against every hand
@@ -262,6 +267,9 @@ fn terminal(cx: &Ctx, node: u32, p: usize, ro: &[f32]) -> Vec<f32> {
     let nd = &cx.g.nodes[node as usize];
     let dead = cx.g.dead;
     let mut out = vec![0f32; H];
+    if ro.iter().all(|&x| x == 0.0) {
+        return out; // the opponent never gets here: nothing to win or lose
+    }
     match nd.kind {
         Kind::Fold(w) => {
             let v = if w as usize == p { nd.contrib[1 - p] + dead } else { -nd.contrib[p] };
@@ -322,12 +330,11 @@ fn walk(cx: &Ctx, ar: &mut Arena, node: u32, p: usize, rp: &[f32], ro: &[f32]) -
                 }
                 v
             } else {
+                // Also down the options the opponent doesn't take now (see the
+                // module docs).
                 let mut v = vec![0f32; H];
                 for (a, &kid) in kids.iter().enumerate() {
                     let s = &sigma[a * H..(a + 1) * H];
-                    if s.iter().zip(ro).all(|(x, r)| *x == 0.0 || *r == 0.0) {
-                        continue; // the opponent never gets here
-                    }
                     let child_ro: Vec<f32> = ro.iter().zip(s).map(|(r, s)| r * s).collect();
                     let c = walk(cx, ar, kid, p, rp, &child_ro);
                     for (x, y) in v.iter_mut().zip(&c) {

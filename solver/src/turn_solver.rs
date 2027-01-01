@@ -15,6 +15,10 @@
 //! Averages are weighted by t³ (γ = 3; the engine has γ = 2), which gets
 //! closer to equilibrium in the same number of iterations.
 //!
+//! Every line is walked every iteration, also those the opponent doesn't take
+//! at the moment, for the reason given in `crate::solver`. Nothing can be won
+//! there, so it costs next to no time.
+//!
 //! Payoffs, dead money and frozen nodes are as in the river solver
 //! (`crate::solver`). A river node's regrets are kept hand by hand, the
 //! turn's own action by action.
@@ -492,9 +496,7 @@ impl TurnSolver {
         for (c, river) in rivers.iter().enumerate() {
             let [np, nq] = [p, q].map(|x| river.order[x].hands.len());
             for (b, batch) in batches.iter().enumerate() {
-                if !theirs[b].iter().any(|w| w.any()) {
-                    continue; // the opponent never gets here
-                }
+                let reached = theirs[b].iter().any(|w| w.any());
                 let (ro, rest) = scratch.split_at_mut(nq + 1);
                 let (out, rest) = rest.split_at_mut(np);
                 for (r, &h) in ro.iter_mut().zip(&river.order[q].hands) {
@@ -526,7 +528,7 @@ impl TurnSolver {
                     loss: F4::splat(disc.loss),
                     avg: F4::splat(disc.avg),
                 };
-                walk.below(0, rp, ro, out, rest);
+                walk.below(0, rp, ro, reached, out, rest);
                 for (v, &h) in out.iter().zip(&river.order[p].hands) {
                     let w = &mut won[b][h as usize];
                     *w = *w + *v;
@@ -572,8 +574,7 @@ impl TurnSolver {
                                 *x += s * y;
                             }
                         }
-                        let here = reach[q][i].iter().any(|&w| w != 0.0);
-                        if mode == Mode::Train && frozen[i].is_none() && here {
+                        if mode == Mode::Train && frozen[i].is_none() {
                             for (a, c) in kids.iter().enumerate() {
                                 let o = at[i] + a * m;
                                 for ((r, y), x) in regret[o..o + m].iter_mut().zip(c).zip(&v) {
@@ -728,12 +729,14 @@ macro_rules! options {
 impl Walk<'_> {
     /// Adds to `out` what each of `p`'s hands wins from node `i` on, against
     /// the opponent's reach `ro` (one per hand, then a 0). `rp`: `p`'s own
-    /// reach, if averages are kept.
-    fn below(&mut self, i: usize, rp: &[F4], ro: &[F4], out: &mut [F4], scratch: &mut [F4]) {
+    /// reach, if averages are kept. `reached`: whether any of `ro` is above 0;
+    /// if not, there is nothing to win, and only `p`'s decisions are updated.
+    fn below(&mut self, i: usize, rp: &[F4], ro: &[F4], reached: bool, out: &mut [F4], scratch: &mut [F4]) {
         let (nodes, river, p) = (self.nodes, self.river, self.p);
         let node = &nodes[i];
         let who = match node.kind {
             Kind::Decision(who) => who as usize,
+            _ if !reached => return,
             Kind::Showdown => {
                 // Win or lose what the other put in; the dead money is half
                 // each's to win, and half comes back in every case.
@@ -769,15 +772,17 @@ impl Walk<'_> {
                 debug_assert!(call.kind == Kind::Showdown);
                 let (lost, stake, half) = (F4::ZERO - fold.chips[p], call.chips[p] + self.half, self.half);
                 let (folds, calls) = value[..2 * m].split_at_mut(m);
-                river.meet(p, ro, scratch, |k, edge, met| {
-                    folds[k] = lost * met;
-                    calls[k] = stake * edge + half * met;
-                });
+                if reached {
+                    river.meet(p, ro, scratch, |k, edge, met| {
+                        folds[k] = lost * met;
+                        calls[k] = stake * edge + half * met;
+                    });
+                }
                 a = 2;
             }
             while a < n {
                 let rp = if rp.is_empty() { rp } else { &share[a * m..][..m] };
-                self.below(node.kids[a] as usize, rp, ro, &mut value[a * m..][..m], scratch);
+                self.below(node.kids[a] as usize, rp, ro, reached, &mut value[a * m..][..m], scratch);
                 a += 1;
             }
             if self.mode == Mode::Best {
@@ -788,17 +793,19 @@ impl Walk<'_> {
             } else {
                 options!(n, learn(&mut self.regret[here], value, out, self.gain, self.loss));
             }
+        } else if !reached {
+            for &kid in &node.kids {
+                self.below(kid as usize, rp, ro, false, out, scratch);
+            }
         } else {
             let m = ro.len() - 1;
             let (reach, scratch) = scratch.split_at_mut(n * (m + 1));
             let from = if self.mode == Mode::Best { &self.sum[at..at + n * m] } else { &self.regret[at..at + n * m] };
             let taken = options!(n, split(from, &ro[..m], reach, m + 1));
             for (a, &kid) in node.kids.iter().enumerate() {
-                if taken[a] {
-                    let ro = &mut reach[a * (m + 1)..][..m + 1];
-                    ro[m] = F4::ZERO;
-                    self.below(kid as usize, rp, ro, out, scratch);
-                }
+                let ro = &mut reach[a * (m + 1)..][..m + 1];
+                ro[m] = F4::ZERO;
+                self.below(kid as usize, rp, ro, taken[a], out, scratch);
             }
         }
     }
