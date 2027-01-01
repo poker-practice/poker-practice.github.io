@@ -56,7 +56,6 @@ export default function BotsSection() {
               enterKeyHint="done"
               autoComplete="off"
               aria-labelledby="min-think-label"
-              aria-describedby="min-think-note"
               value={text ?? String(seconds)}
               placeholder={String(seconds)}
               onFocus={() => setText("")}
@@ -74,9 +73,6 @@ export default function BotsSection() {
           </button>
         </div>
       </div>
-      <p id="min-think-note" className="setting-note">
-        Each bot takes at least this long to act, so hands are easier to follow. At 0, bots act as soon as they've decided.
-      </p>
 
       <div className="setting-row">
         <span id="live-turn-label">Live solving on the turn</span>
@@ -90,7 +86,7 @@ export default function BotsSection() {
         />
       </div>
       <p id="live-turn-note" className="setting-note">
-        When it's just you and one bot by the turn, the bot works out its turn decisions on the spot, as it always does on the river. It plays better that way, most of all against unusual bet sizes. {describeTurnTimes(times)}
+        The bot plays better one-on-one, but takes {describeTurnTimes(times)} per decision.
       </p>
     </>
   );

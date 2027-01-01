@@ -20,7 +20,7 @@ export default function MatchSection() {
         />
       </div>
       <p id="auto-rebuy-note" className="setting-note">
-        Anyone who busts, you included, rebuys for a full {dollars(STARTING_STACK)} before the next hand, and the first player to reach {dollars(WINNING_STACK)} wins. Off, it's a freezeout: anyone who busts is out, and if that's you, the match is over.
+        Anyone who busts rebuys for {dollars(STARTING_STACK)}. First to {dollars(WINNING_STACK)} wins.
       </p>
     </>
   );
