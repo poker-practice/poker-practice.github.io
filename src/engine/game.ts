@@ -140,9 +140,11 @@ export interface Results {
   // The players who came out of the hand ahead. Winning a pot isn't enough:
   // a player who wins a small side pot but loses the main pot is behind.
   winners: WinnerRecord[];
-  // No one came out ahead: the players still in got back just what they put
-  // in.
+  // A showdown that left no one ahead: the tied hands got back just what
+  // they put in.
   split: boolean;
+  // The human's fold left no pot to win: every bet went back (endHand).
+  betsReturned: boolean;
   // At showdown the still-in players' cards are turned face up; a hand won by
   // everyone else folding stays concealed, and so do those that could still
   // have been bet when the human folded (endHand).
@@ -597,10 +599,10 @@ export function advanceStreet(state: EngineState): EngineState {
   const { players, pot, log } = gathered;
 
   // Everyone folded to one player: they win without a showdown.
-  if (stillIn(players).length === 1) return settle(gathered, false);
+  if (stillIn(players).length === 1) return settle(gathered, buildPots(players), false);
 
   // River already dealt and its betting done -> showdown.
-  if (state.street === "river") return settle(gathered, true);
+  if (state.street === "river") return settle(gathered, buildPots(players), true);
 
   // Deal the next street.
   const deck = state.deck.slice();
@@ -643,33 +645,48 @@ export function advanceStreet(state: EngineState): EngineState {
 }
 
 // End the hand where it stands, once the human has folded: no one bets any more
-// and no more cards come. The players still in split the pot by their equity,
-// unless the hand was over as it was: one player left, or the river's betting
-// done.
+// and no more cards come. If one player is left, they take the pot as ever.
 //
-// The betting ends as if everyone had been all-in: a player who hadn't matched
-// the bet yet can win as much from each other player as they put in themselves,
-// and what no one matched goes back.
+// Otherwise the players still in get back what they bet on this street, called
+// or not (before the flop, the blinds too). The pots are the rest: the chips
+// from the earlier streets, and all that folded players put in. They're split by
+// equity, or go to showdown if the river's betting was done.
 export function endHand(state: EngineState): EngineState {
+  if (stillIn(state.players).length === 1) return advanceStreet(state);
+
+  const back = (p: EnginePlayer) => (p.status === "folded" ? 0 : p.bet);
+  const pots = buildPots(state.players, (p) => p.commit - back(p));
+  const players = state.players.map((p) => ({
+    ...p,
+    stack: p.stack + back(p),
+    commit: p.commit - back(p),
+    bet: 0,
+  }));
+  const log = state.log.slice();
+  for (const p of state.players) if (back(p) > 0) log.push(`${p.name} gets back ${back(p)}`);
+  const left = { ...state, players, log };
+
   const closed = state.phase === "street-complete";
-  if (stillIn(state.players).length === 1 || (closed && state.street === "river")) {
-    return advanceStreet(state);
-  }
-  const gathered = gatherBets(state);
-  // With no betting left to come (at most one player has chips), the hands are
-  // face up, as for any all-in.
-  const canAct = gathered.players.filter((p) => p.status === "active");
-  return splitByEquity(gathered, closed && canAct.length < 2);
+  if (closed && state.street === "river") return settle(left, pots, true);
+  // With no betting left to come (at most one of them isn't all-in), the hands
+  // are face up, as for any all-in.
+  const canAct = players.filter((p) => p.status === "active");
+  return splitByEquity(left, pots, closed && canAct.length < 2);
 }
 
 // --- showdown / settling the pot -------------------------------------------
 
 // Build main + side pots from each player's total commitment. Returns
-// [{ amount, eligible: [ids] }], smallest layer first.
-export function buildPots(players: EnginePlayer[]): PotLayer[] {
+// [{ amount, eligible: [ids] }], smallest layer first. When some chips go back
+// (endHand), `kept` is how many of a player's stay in, the first they put in;
+// the player can still win all that they had matched.
+export function buildPots(
+  players: EnginePlayer[],
+  kept: (p: EnginePlayer) => number = (p) => p.commit,
+): PotLayer[] {
   const contrib = players
     .filter((p) => p.commit > 0)
-    .map((p) => ({ id: p.id, amt: p.commit, folded: p.status === "folded" }));
+    .map((p) => ({ id: p.id, amt: p.commit, kept: kept(p), folded: p.status === "folded" }));
 
   const pots: (PotLayer & { key: string })[] = [];
   while (true) {
@@ -678,9 +695,12 @@ export function buildPots(players: EnginePlayer[]): PotLayer[] {
     const layer = Math.min(...positive.map((c) => c.amt));
     let amount = 0;
     for (const c of positive) {
-      amount += layer;
+      const chips = Math.min(layer, c.kept);
+      amount += chips;
+      c.kept -= chips;
       c.amt -= layer;
     }
+    if (amount === 0) continue;
     const eligible = positive.filter((c) => !c.folded).map((c) => c.id);
     // Merge into the previous pot if the eligible set is identical.
     const key = eligible.join(",");
@@ -733,9 +753,8 @@ function leftOfButton(state: EngineState, seat: number): number {
 }
 
 // Decide the hand: each pot goes to the best hand that can win it.
-function settle(state: EngineState, reveal: boolean): EngineState {
+function settle(state: EngineState, pots: PotLayer[], reveal: boolean): EngineState {
   const { players } = state;
-  const pots = buildPots(players);
 
   // Best hand score per still-in player.
   const scores = new Map<number, Score>();
@@ -791,9 +810,12 @@ function settle(state: EngineState, reveal: boolean): EngineState {
 // Split the pots by equity: each player gets what their hand wins of them on
 // average, over every way the board can still come (equity.ts). In whole chips:
 // each share is rounded down, and the chips left over go one each to the
-// largest fractions (level, to the earliest seats left of the button).
-function splitByEquity(state: EngineState, reveal: boolean): EngineState {
-  const pots = buildPots(state.players);
+// largest fractions (level, to the earliest seats left of the button). With no
+// pots, no one wins anything.
+function splitByEquity(state: EngineState, pots: PotLayer[], reveal: boolean): EngineState {
+  const shown = { pots: [], reveal, mucked: [] };
+  if (pots.length === 0) return payOut(state, new Map(), () => "", shown);
+
   const shares = equityShares(
     pots,
     state.players.map((p) => p.holeCards),
@@ -816,11 +838,7 @@ function splitByEquity(state: EngineState, reveal: boolean): EngineState {
 
   const log = state.log.slice();
   log.push(`Split by equity: ${seats.map((i) => `${state.players[i].name} ${percent(i)}%`).join(", ")}`);
-  return payOut({ ...state, log }, awarded, (seat) => `${percent(seat)}% equity`, {
-    pots: [],
-    reveal,
-    mucked: [],
-  });
+  return payOut({ ...state, log }, awarded, (seat) => `${percent(seat)}% equity`, shown);
 }
 
 // Pay each player what they were awarded of the pots, and close the hand.
@@ -844,14 +862,15 @@ function payOut(
     if (gained <= 0) continue;
     winners.push({ seat, amountWon: gained, handDescription: describe(seat) });
   }
-  // Someone always gains unless everyone still in just gets their own back.
-  const split = winners.length === 0;
+  const betsReturned = awarded.size === 0; // there was no pot
+  const split = winners.length === 0 && !betsReturned;
 
   const log = state.log.slice();
   for (const w of winners) {
     log.push(`${players[w.seat].name} wins ${w.amountWon}`);
   }
   if (split) log.push("Split pot");
+  if (betsReturned) log.push("No pot to win");
 
   // Players who busted out are re-seated (as 'out', or with a rebuy) by the
   // next startHand; here we only need to know whether the match is decided.
@@ -861,7 +880,7 @@ function payOut(
     pot: 0,
     toAct: -1,
     phase: matchDecided(after) ? "match-over" : "hand-over",
-    results: { ...shown, winners, split },
+    results: { ...shown, winners, split, betsReturned },
     log,
   };
 }

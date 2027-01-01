@@ -25,8 +25,8 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   each bot takes at least that long to act, and the table holds for a second
   before each new card and before a showdown, so you can follow the hand.
 - **Folding ends the hand**: the bots don't play it out without you. The
-  players still in split the pot by their equity, and you can deal the next
-  hand. See [Rules](#rules--setup).
+  players still in take back that street's bets and split the rest of the pot by
+  their equity, and you can deal the next hand. See [Rules](#rules--setup).
 - **Live solving on the turn** (in Settings, off unless you turn it on): when
   it's just you and one bot by the turn, the bot solves its turn decisions on
   the spot, as it always does on the river. It plays better that way, and takes
@@ -70,14 +70,15 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   river was checked through); a hand beaten by one already shown is mucked
   (MUCK tab, cards face down).
 - **When you fold** with two or more players still in, the hand ends there. They
-  split the pot by their **equity**, in whole dollars: how often each hand would
-  win, over every way the rest of the board could come. As in any equity
-  calculator, folded cards count as unknown. The betting ends as if everyone had
-  been all-in: a player who hadn't matched the last bet can win only as much from
-  each of the others as they put in, and what no one matched goes back. No one
-  shows their cards, unless they were all-in with nothing left to decide. If your
-  fold leaves one player, or ends the betting on the river, the hand was over
-  anyway: that player takes the pot, or it goes to showdown.
+  get back what they bet on that street, called or not (before the flop, the
+  blinds too). The rest of the pot is the chips from the earlier streets and
+  everything that folded players put in. They split it by their **equity**, in
+  whole dollars: how often each hand would win, over every way the rest of the
+  board could come. As in any equity calculator, folded cards count as unknown.
+  As ever, a player who was all-in for less can win only as much from each of the
+  others as they put in. No one shows their cards, unless they were all-in with
+  nothing left to decide. If your fold ends the betting on the river, the rest of
+  the pot goes to showdown. If it leaves one player, they take the pot, as ever.
 - **Button** rotates each hand; blinds are posted by the next live seats (with
   the heads-up small-blind-on-the-button rule once the table shrinks).
 - **Freezeout** (the default): a bot that busts is out. The game ends when
@@ -99,8 +100,9 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   the chips already gathered into the middle.
 - **Results** list each player who came out of the hand ahead, with what they
   gained (chips won, less chips put in) and how: their hand, or their equity if
-  your fold ended it (their part of the whole pot, side pots included). If no one
-  is ahead, they say **Split pot**.
+  your fold ended it (their part of the whole pot, side pots included). A
+  showdown that leaves no one ahead says **Split pot**, and a fold that leaves no
+  pot to split says **Bets returned**.
 
 ## How the bots work
 
@@ -207,9 +209,10 @@ version and the `wasm32-unknown-unknown` target; `npm run dev`,
   (freezeout and rebuys) with every seat on the random bot, checking that no
   chips are made or lost, no stack goes negative, every hand finishes, no chips
   no one matched are left in the pot, each hand's winners are exactly the
-  players who came out ahead, no one wins more than they matched, and a match
-  ends just when it should. Some of the hands the first seat folds end there, as
-  yours do; the rest are played out.
+  players who came out ahead, no one wins more than they matched, a fold that
+  ends the hand gives the others that street's bets back, and a match ends just
+  when it should. Some of the hands the first seat folds end there, as yours do;
+  the rest are played out.
 - `npm run icons` re-renders the app icons (`public/apple-touch-icon.png`,
   `public/icons/*.png`) from `scripts/icon.svg` with headless Chrome
   (`CHROME=/path/to/chrome` to use another binary). `public/favicon.svg` is the

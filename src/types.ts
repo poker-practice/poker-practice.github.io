@@ -75,8 +75,10 @@ export interface GameState {
   showdown: boolean;
   // The players who came out of the hand ahead.
   winners: Winner[];
-  // No one came out ahead: the players still in got back what they put in.
+  // A showdown that left no one ahead: tied hands got back what they put in.
   splitPot: boolean;
+  // The human's fold left no pot to win: every bet went back.
+  betsReturned: boolean;
   actionOnSeat: number;
   humanCanAct: boolean;
   minRaiseAmount: number;

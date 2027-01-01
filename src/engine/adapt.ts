@@ -123,6 +123,7 @@ export function toGameState(s: EngineState): GameState {
     showdown,
     winners: s.results?.winners ?? [],
     splitPot: s.results?.split ?? false,
+    betsReturned: s.results?.betsReturned ?? false,
     actionOnSeat: s.phase === "betting" ? s.toAct : -1,
     humanCanAct: humanToAct,
     canCheck: legal?.canCheck ?? false,

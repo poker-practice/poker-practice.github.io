@@ -9,12 +9,13 @@ interface HandResultProps {
   winners: Winner[];
   players: Player[];
   splitPot: boolean;
+  betsReturned: boolean;
   gameOverMessage: string | null;
 }
 
-export default function HandResult({ winners, players, splitPot, gameOverMessage }: HandResultProps) {
+export default function HandResult({ winners, players, splitPot, betsReturned, gameOverMessage }: HandResultProps) {
   const layout = useLayout();
-  if (winners.length === 0 && !splitPot && !gameOverMessage) return null;
+  if (winners.length === 0 && !splitPot && !betsReturned && !gameOverMessage) return null;
 
   return (
     <div className="hand-result" style={at(layout.result)}>
@@ -32,6 +33,7 @@ export default function HandResult({ winners, players, splitPot, gameOverMessage
         );
       })}
       {splitPot && <div className="winner-line">Split pot</div>}
+      {betsReturned && <div className="winner-line">Bets returned</div>}
       {gameOverMessage && <div className="game-over-line">{gameOverMessage}</div>}
     </div>
   );

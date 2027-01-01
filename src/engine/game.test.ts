@@ -3,12 +3,13 @@ import { advanceStreet, applyAction, createTable, endHand, matchWinner, startHan
 import { createDeck } from './cards';
 import { toGameState } from './adapt';
 
-// Hands dealt from a fixed deck with Brian (seat 2) on the button, so Carol
-// (seat 3) posts the small blind and Dave (seat 4) the big blind. Preflop,
-// Emily (seat 5) acts first, then You (seat 0), Amy, Brian, Carol, Dave.
+// Hands dealt from a fixed deck with Brian (seat 2) on the button, unless told
+// otherwise, so Carol (seat 3) posts the small blind and Dave (seat 4) the big
+// blind. Preflop, Emily (seat 5) acts first, then You (seat 0), Amy, Brian,
+// Carol, Dave.
 const DECK = createDeck();
 
-function deal(stacks: number[], holes: Record<number, [string, string]>, board: string[], rebuys = false): EngineState {
+function deal(stacks: number[], holes: Record<number, [string, string]>, board: string[], rebuys = false, button = 2): EngineState {
   const used = new Set([...Object.values(holes).flat(), ...board]);
   const spare = DECK.filter((c) => !used.has(c.id)).map((c) => c.id);
   const order: string[] = [];
@@ -18,7 +19,7 @@ function deal(stacks: number[], holes: Record<number, [string, string]>, board: 
   const rest = DECK.filter((c) => !order.includes(c.id));
   const deck = [...rest, ...order.reverse().map((id) => DECK.find((c) => c.id === id)!)];
   const t = createTable();
-  return startHand({ ...t, rebuys, button: 1, players: t.players.map((p, i) => ({ ...p, stack: stacks[i] })) }, deck);
+  return startHand({ ...t, rebuys, button: (button + 5) % 6, players: t.players.map((p, i) => ({ ...p, stack: stacks[i] })) }, deck);
 }
 
 // Each move in turn, dealing the next street whenever its betting is done.
@@ -295,61 +296,104 @@ describe('a hand you fold', () => {
   // You make it $10 and only Carol and Dave call; then everyone checks the flop.
   const TO_TURN = [fold, raise(10), fold, fold, call, call, check, check, check];
 
-  it('is split by equity where it stands, your chips included', () => {
+  it("gives the street's bets back, and splits the pot from before them by equity", () => {
     // On the turn Carol bets $20, Dave calls and you fold.
     let s = play(deal(EVEN, SET_VS_DRAW, TURN), [...TO_TURN, bet(20), call, fold]);
     expect([s.phase, s.community.length]).toEqual(['street-complete', 4]);
     s = endHand(s);
-    // 7/44 of the $70 is $11.14: Dave gets $11, and Carol $59.
-    expect(stacks(s)).toEqual([190, 200, 200, 229, 181, 200]);
-    expect(winners(s)).toEqual([[3, 29, '84% equity']]);
+    expect(s.log).toContain('Carol gets back 20');
+    expect(s.log).toContain('Dave gets back 20');
+    // 7/44 of the $30 is $4.77: Dave gets $5, and Carol $25.
+    expect(stacks(s)).toEqual([190, 200, 200, 215, 195, 200]);
+    expect(winners(s)).toEqual([[3, 15, '84% equity']]);
     expect(s.log).toContain('Split by equity: Carol 84%, Dave 16%');
     expect(s).toMatchObject({ phase: 'hand-over', pot: 0, toAct: -1 });
     // No more cards came, and no one had to show.
     expect(s.community).toHaveLength(4);
     const ui = toGameState(s);
-    expect(ui).toMatchObject({ phase: 'hand_complete', showdown: false, splitPot: false, totalPot: 0, humanCanAct: false });
+    expect(ui).toMatchObject({ phase: 'hand_complete', showdown: false, splitPot: false, betsReturned: false, totalPot: 0, humanCanAct: false });
     expect(ui.players.every((p) => p.currentBet === 0 && !p.mucked)).toBe(true);
   });
 
-  it('gives back a bet no one has called', () => {
-    // On the turn Dave bets $50 and you fold, with Carol still to answer.
-    const s = endHand(play(deal(EVEN, SET_VS_DRAW, TURN), [...TO_TURN, check, bet(50), fold]));
-    expect(s.log).toContain('Dave gets back 50 (not called)');
-    // 7/44 of the $30 is $4.77: Dave gets $5, and Carol $25.
-    expect(stacks(s)).toEqual([190, 200, 200, 215, 195, 200]);
-    expect(winners(s)).toEqual([[3, 15, '84% equity']]);
+  it('does the same while someone could still answer', () => {
+    // Dave bets $50, or raises Carol's $20 to $60, and you fold before she acts.
+    for (const moves of [[check, bet(50)], [bet(20), raise(60)]]) {
+      const before = play(deal(EVEN, SET_VS_DRAW, TURN), [...TO_TURN, ...moves, fold]);
+      expect([before.phase, before.toAct]).toEqual(['betting', 3]);
+      const s = endHand(before);
+      expect(stacks(s)).toEqual([190, 200, 200, 215, 195, 200]);
+      expect(winners(s)).toEqual([[3, 15, '84% equity']]);
+    }
   });
 
-  it('gives the blinds back if that is all there is', () => {
-    // Carol ($1) and Dave ($2) have much the same chances. The others, still to
-    // act, have nothing in the pot to win from.
-    const s = endHand(play(deal(EVEN, { ...BLANKS, 3: ['Kh', '9h'], 4: ['Qs', 'Jd'] }, TURN), [fold, fold]));
-    expect(stacks(s)).toEqual(EVEN);
-    expect(winners(s)).toEqual([]);
-    expect(toGameState(s).splitPot).toBe(true);
-    expect(s.community).toEqual([]);
+  it('leaves your own bet in the pot', () => {
+    // You bet $10 on the turn, Carol makes it $30, Dave calls and you fold.
+    const s = endHand(play(deal(EVEN, SET_VS_DRAW, TURN), [...TO_TURN, check, check, bet(10), raise(30), call, fold]));
+    // 7/44 of the $40 is $6.36: Dave gets $6, and Carol $34.
+    expect(stacks(s)).toEqual([180, 200, 200, 224, 196, 200]);
+    expect(winners(s)).toEqual([[3, 24, '84% equity']]);
   });
 
-  it('lets each player win only what they matched', () => {
-    // Amy is all-in for $20, called by Carol, Dave and you: $80. On the turn
-    // Carol bets $30, Dave calls and you fold: $60 on the side. Amy has a royal
-    // flush, and Dave can't catch Carol's three aces.
-    const holes: Holes = { ...BLANKS, 0: ['3h', '4h'], 1: ['Ks', 'Qs'], 3: ['Ah', 'Ad'], 4: ['2d', '3d'] };
+  it('gives everything back before the flop if no one folded any chips', () => {
+    const nothing = (s: EngineState) => {
+      expect(stacks(s)).toEqual(EVEN);
+      expect(winners(s)).toEqual([]);
+      expect(toGameState(s)).toMatchObject({ phase: 'hand_complete', showdown: false, splitPot: false, betsReturned: true });
+      expect(s.community).toEqual([]);
+    };
+    // Only the blinds are in, and Carol's aces are far ahead of Dave's 7-2.
+    nothing(endHand(play(deal(EVEN, { ...BLANKS, 3: ['As', 'Ac'], 4: ['7h', '2d'] }, []), [fold, fold])));
+    // You're on the button. Carol raises and Dave calls; the blinds, Amy and
+    // Brian, are still to act.
+    nothing(endHand(play(deal(EVEN, {}, [], false, 0), [raise(6), call, fold, fold])));
+  });
+
+  it('splits what was folded before the flop', () => {
+    // You limp, Amy makes it $10 and Brian calls; the blinds and you fold: $5.
+    const holes: Holes = { 1: ['Qs', 'Qc'], 2: ['Ah', 'Kh'] };
+    const s = endHand(play(deal(EVEN, holes, []), [fold, call, raise(10), call, fold, fold, fold]));
+    // 53.8% of it is $2.69.
+    expect(stacks(s)).toEqual([198, 203, 202, 199, 198, 200]);
+    expect(winners(s)).toEqual([[1, 3, '54% equity'], [2, 2, '46% equity']]);
+  });
+
+  // Amy has a royal flush on the flop, and Dave can't catch Carol's three aces.
+  const ROYAL: Holes = { ...BLANKS, 0: ['3h', '4h'], 1: ['Ks', 'Qs'], 3: ['Ah', 'Ad'], 4: ['2d', '3d'] };
+  const ROYAL_BOARD = ['As', 'Js', '10s', '9c', '9d'];
+
+  it('keeps the side pots of the earlier streets', () => {
+    // Amy is all-in for $20, called by Carol, Dave and you: $80. On the flop
+    // those three put in $15 each on the side: $45. On the turn Carol bets $30,
+    // Dave calls and you fold.
     const s = endHand(
-      play(deal([200, 20, 200, 200, 200, 200], holes, ['As', 'Js', '10s', '9c', '9d']), [
+      play(deal([200, 20, 200, 200, 200, 200], ROYAL, ROYAL_BOARD), [
         fold, raise(20), call, fold, call, call,
-        check, check, check,
+        bet(15), call, call,
         bet(30), call, fold,
       ]),
     );
-    expect(stacks(s)).toEqual([180, 80, 200, 210, 150, 200]);
-    expect(winners(s)).toEqual([[1, 60, '57% equity'], [3, 10, '43% equity']]);
+    expect(stacks(s)).toEqual([165, 80, 200, 210, 165, 200]);
+    expect(winners(s)).toEqual([[1, 60, '64% equity'], [3, 10, '36% equity']]);
+  });
+
+  it('lets a short all-in win only as much of your bet as they matched', () => {
+    // $40 before the turn. There you bet $10, Amy calls with her last $5, Carol
+    // makes it $30, Dave calls and you fold. Amy can win $5 of your $10, and
+    // Carol wins the rest of it.
+    const s = endHand(
+      play(deal([200, 15, 200, 200, 200, 200], ROYAL, ROYAL_BOARD), [
+        fold, raise(10), call, fold, call, call,
+        check, check, check, check,
+        check, check, bet(10), call, raise(30), call, fold,
+      ]),
+    );
+    expect(stacks(s)).toEqual([180, 50, 200, 195, 190, 200]);
+    expect(winners(s)).toEqual([[1, 35, '90% equity']]);
   });
 
   it('gives the odd chip of level shares to the first left of the button', () => {
     // Carol and Dave both flop the straight to the ace, which nothing can beat.
-    // Amy's last $3 are in too: $59 in all.
+    // Amy's last $3 are in too: $39 in all.
     const holes: Holes = { ...BLANKS, 3: ['As', 'Kd'], 4: ['Ad', 'Ks'] };
     const s = endHand(
       play(deal([200, 3, 200, 200, 200, 200], holes, ['Qh', 'Jh', '10d', '2h', '7h']), [
@@ -370,11 +414,10 @@ describe('a hand you fold', () => {
     expect(toGameState(s).showdown).toBe(false);
   });
 
-  it('goes to showdown if your fold ends the betting on the river', () => {
-    const before = play(deal(EVEN, SET_VS_DRAW, TURN), [...TO_TURN, check, check, check, bet(50), call, fold]);
-    const s = endHand(before);
-    expect(s).toEqual(advanceStreet(before));
-    expect(winners(s)).toEqual([[4, 70, 'Flush']]);
+  it("goes to showdown if your fold ends the river's betting, and its bets go back too", () => {
+    const s = endHand(play(deal(EVEN, SET_VS_DRAW, TURN), [...TO_TURN, check, check, check, bet(50), call, fold]));
+    expect(stacks(s)).toEqual([190, 200, 200, 190, 220, 200]);
+    expect(winners(s)).toEqual([[4, 20, 'Flush']]);
     expect(toGameState(s).showdown).toBe(true);
   });
 
@@ -388,8 +431,7 @@ describe('a hand you fold', () => {
   it('shows the hands of an all-in with nothing left to decide', () => {
     // On the turn Carol moves all-in for $36 and Dave calls, then you fold.
     const s = endHand(play(deal([200, 200, 200, 46, 200, 200], SET_VS_DRAW, TURN), [...TO_TURN, allin, call, fold]));
-    // 7/44 of the $102 is $16.23.
-    expect(stacks(s)).toEqual([190, 200, 200, 86, 170, 200]);
+    expect(stacks(s)).toEqual([190, 200, 200, 61, 195, 200]);
     const ui = toGameState(s);
     expect(ui.showdown).toBe(true);
     // No one mucks, and no hand is named before the board is complete.

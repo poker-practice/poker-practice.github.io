@@ -154,6 +154,7 @@ export default function GameTable({
                   winners={gameState.winners}
                   players={gameState.players}
                   splitPot={gameState.splitPot}
+                  betsReturned={gameState.betsReturned}
                   gameOverMessage={gameState.gameOverMessage}
                 />
               )}

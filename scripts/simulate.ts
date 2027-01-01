@@ -10,8 +10,9 @@
 // bets are gathered, no chips no one matched are left in the pot, that each
 // hand's winners are exactly the players who came out ahead, listed with what
 // they gained, that no one who folded won anything and no one won more than
-// they matched, that everyone is dealt in or out as the format has it, and that
-// a match ends just when it should.
+// they matched, that a fold that ends the hand gives the others back what they
+// bet on that street, that everyone is dealt in or out as the format has it, and
+// that a match ends just when it should.
 
 import {
   createTable,
@@ -28,10 +29,10 @@ import type { EngineState } from "../src/engine/game.ts";
 import { bestMove } from "../src/engine/random.ts";
 
 const HANDS = Number(process.argv[2] ?? 5000);
-// How often the human's fold ends the hand: seldom before the flop, where
-// counting every board takes 0.1 s.
+// How often the human's fold ends the hand: seldom with a pot to split before
+// the flop, where counting every board takes 0.1 s.
+const END = 0.5;
 const END_PREFLOP = 0.01;
-const END_POSTFLOP = 0.5;
 
 function fail(msg: string, s: EngineState): never {
   console.error(`FAIL (hand ${s.handNumber}): ${msg}`);
@@ -56,9 +57,11 @@ function check(s: EngineState, total: number): void {
 }
 
 // The winners are the players whose stacks went up, with what they gained; with
-// no one ahead it's a split pot. From each other player, no one wins more than
-// they put in themselves, and a folded player wins nothing.
-function checkResult(s: EngineState, before: number[]): void {
+// no one ahead it's a split pot, or there was no pot. From each other player, no
+// one wins more than they put in themselves, and a folded player wins nothing.
+// `ended` is the table as the human's fold ended the hand, if it did: the players
+// still in have at least their stacks and bets from then.
+function checkResult(s: EngineState, before: number[], ended: EngineState | null): void {
   const gained = s.players.map((p, i) => p.stack - before[i]);
   const listed = new Map(s.results!.winners.map((w) => [w.seat, w.amountWon]));
   for (let i = 0; i < SEATS; i++) {
@@ -67,13 +70,19 @@ function checkResult(s: EngineState, before: number[]): void {
       fail(`seat ${i} gained ${gained[i]} but is listed with ${listed.get(i)}`, s);
     }
     const p = s.players[i];
-    const most = s.players.reduce((sum, q) => (q === p ? sum : sum + Math.min(p.commit, q.commit)), 0);
+    const then = (ended ?? s).players[i];
+    const most = s.players.reduce((sum, q) => (q === p ? sum : sum + Math.min(then.commit, q.commit)), 0);
     if (gained[i] > (p.status === "folded" ? -p.commit : most)) {
-      fail(`seat ${i} (${p.status}) gained ${gained[i]} with ${p.commit} in the pot`, s);
+      fail(`seat ${i} (${p.status}) gained ${gained[i]} with ${then.commit} put in`, s);
+    }
+    if (ended && p.status !== "folded" && p.stack < then.stack + then.bet) {
+      fail(`seat ${i} has ${p.stack} after the fold, with ${then.stack} and a bet of ${then.bet} before`, s);
     }
   }
-  const split = listed.size === 0;
-  if (s.results!.split !== split) fail(`split is ${s.results!.split}, expected ${split}`, s);
+  const pot = s.players.reduce((sum, p) => sum + p.commit, 0);
+  const { split, betsReturned } = s.results!;
+  if (betsReturned !== (pot === 0)) fail(`betsReturned is ${betsReturned} with ${pot} in the pot`, s);
+  if (split !== (listed.size === 0 && pot > 0)) fail(`split is ${split} with ${listed.size} winners`, s);
 }
 
 // The match ends once one player is ahead of everyone with WINNING_STACK or
@@ -100,6 +109,7 @@ function simulate(rebuys: boolean): void {
   let splits = 0;
   let returned = 0;
   let byEquity = 0;
+  let noPot = 0;
   let maxSteps = 0;
   for (let hand = 0; hand < HANDS; hand++) {
     if (s.phase === "match-over") {
@@ -121,6 +131,7 @@ function simulate(rebuys: boolean): void {
       if ((p.status === "out") !== (before[i] === 0)) fail(`${p.name} is ${p.status} with ${before[i]}`, s);
     });
     let steps = 0;
+    let ended: EngineState | null = null;
     while (s.phase === "betting" || s.phase === "street-complete") {
       if (++steps > 1000) fail("hand did not finish within 1000 steps", s);
       if (s.phase === "street-complete") {
@@ -129,10 +140,13 @@ function simulate(rebuys: boolean): void {
         if (!legalActions(s)) fail(`no legal actions for seat ${s.toAct}`, s);
         const wasIn = s.players[0].status !== "folded";
         s = applyAction(s, bestMove(s));
-        const folded = wasIn && s.players[0].status === "folded";
-        if (folded && Math.random() < (s.street === "preflop" ? END_PREFLOP : END_POSTFLOP)) {
-          s = endHand(s);
-          if (s.log.some((l) => l.startsWith("Split by equity"))) byEquity++;
+        if (wasIn && s.players[0].status === "folded") {
+          const pot = s.players.some((p) => p.commit > (p.status === "folded" ? 0 : p.bet));
+          if (Math.random() < (s.street === "preflop" && pot ? END_PREFLOP : END)) {
+            ended = s;
+            s = endHand(s);
+            if (s.log.some((l) => l.startsWith("Split by equity"))) byEquity++;
+          }
         }
       }
       check(s, total);
@@ -140,17 +154,19 @@ function simulate(rebuys: boolean): void {
     if (s.phase !== "hand-over" && s.phase !== "match-over") {
       fail(`hand ended in phase ${s.phase}`, s);
     }
-    checkResult(s, before);
+    checkResult(s, before, ended);
     checkMatch(s, rebuys);
     if (s.results?.reveal) showdowns++;
     if (s.results?.split) splits++;
+    if (s.results?.betsReturned) noPot++;
     if (s.log.some((l) => l.includes("(not called)"))) returned++;
     maxSteps = Math.max(maxSteps, steps);
   }
 
   console.log(
     `OK, ${rebuys ? "rebuys" : "freezeout"}: ${HANDS} hands, ${matches} matches, ${showdowns} showdowns, ` +
-      `${byEquity} split by equity, ${splits} with no one ahead, ${returned} with chips handed back, ` +
+      `${byEquity} split by equity, ${noPot} with no pot to split, ${splits} with no one ahead, ` +
+      `${returned} with an uncalled bet handed back, ` +
       `longest hand ${maxSteps} steps; ` +
       (rebuys ? `${rebought} rebuys, up to ${maxTotal} chips in play.` : `chips always ${total}.`),
   );
