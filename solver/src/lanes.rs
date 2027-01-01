@@ -33,6 +33,13 @@ mod imp {
     pub fn where_positive(x: V, yes: V, no: V) -> V {
         v128_bitselect(yes, no, f32x4_gt(x, ZERO))
     }
+
+    #[inline(always)]
+    pub fn transpose([a, b, c, d]: [V; 4]) -> [V; 4] {
+        let (x, y) = (i32x4_shuffle::<0, 4, 1, 5>(a, b), i32x4_shuffle::<2, 6, 3, 7>(a, b));
+        let (z, w) = (i32x4_shuffle::<0, 4, 1, 5>(c, d), i32x4_shuffle::<2, 6, 3, 7>(c, d));
+        [i64x2_shuffle::<0, 2>(x, z), i64x2_shuffle::<1, 3>(x, z), i64x2_shuffle::<0, 2>(y, w), i64x2_shuffle::<1, 3>(y, w)]
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -90,6 +97,11 @@ mod imp {
     pub fn where_positive(x: V, yes: V, no: V) -> V {
         std::array::from_fn(|i| if x[i] > 0.0 { yes[i] } else { no[i] })
     }
+
+    #[inline(always)]
+    pub fn transpose([a, b, c, d]: [V; 4]) -> [V; 4] {
+        std::array::from_fn(|i| [a[i], b[i], c[i], d[i]])
+    }
 }
 
 impl F4 {
@@ -131,6 +143,12 @@ impl F4 {
     #[inline(always)]
     pub fn any(self) -> bool {
         imp::any(self.0)
+    }
+
+    /// Rows to columns: lane `i` of the `j`-th becomes lane `j` of the `i`-th.
+    #[inline(always)]
+    pub fn transpose(x: [F4; LANES]) -> [F4; LANES] {
+        imp::transpose(x.map(|y| y.0)).map(F4)
     }
 }
 

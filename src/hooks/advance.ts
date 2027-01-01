@@ -7,8 +7,6 @@ import type { Action, EngineState } from "../engine/game";
 // The bots' engine as advance() uses it (bot/client.ts in the app).
 export interface Bot {
   bestMove(s: EngineState): Promise<Action>;
-  // The move is solved live: its thinking bar shows at once.
-  isLiveSolve(s: EngineState): boolean;
   // A street was dealt: start fetching what the bots will need.
   warm(s: EngineState): void;
 }
@@ -32,7 +30,7 @@ export class AdvanceError extends Error {
   }
 }
 
-// A table move that's still pending after this long gets the bar.
+// A move that's still pending after this long gets the bar.
 export const BAR_DELAY_MS = 150;
 
 // With a minimum thinking time set, how long the last move of a street stays
@@ -119,14 +117,11 @@ export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promi
       const actor = s.players[s.toAct];
       if (actor && !actor.isHuman) {
         const since = performance.now();
-        let timer: ReturnType<typeof setTimeout> | null = null;
         let shown = false;
-        const bar = () => {
+        const timer = setTimeout(() => {
           shown = true;
           hooks.onThink({ seat: s.toAct, id: ++thinkId });
-        };
-        if (bot.isLiveSolve(s)) bar();
-        else timer = setTimeout(bar, BAR_DELAY_MS);
+        }, BAR_DELAY_MS);
         let action: Action;
         try {
           action = await bot.bestMove(s);
@@ -134,7 +129,7 @@ export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promi
         } catch (err) {
           throw new AdvanceError(err instanceof Error ? err.message : String(err), s, err);
         } finally {
-          if (timer) clearTimeout(timer);
+          clearTimeout(timer);
           if (shown) hooks.onThink(null);
         }
         if (hooks.cancelled()) break;

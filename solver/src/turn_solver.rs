@@ -1,8 +1,8 @@
 //! Discounted CFR on a turn subgame, on one thread in a few seconds.
 //!
-//! It solves the same game with the same updates as the 6-max engine's turn
-//! solves (cfr/sixmax_cfr/src/live/solver.rs: α = 1.5, β = 0, alternating),
-//! which take about a minute in WebAssembly. What makes it quick:
+//! It solves the same game as the 6-max engine's turn solves (cfr/sixmax_cfr/
+//! src/live/solver.rs), which take about a minute in WebAssembly. What makes it
+//! quick:
 //!
 //! - Only the hands in a player's range are solved, about 300 of the 1,326.
 //! - On each river card, each player's hands are kept weakest first, so a
@@ -12,32 +12,28 @@
 //! - The river's average strategies aren't kept: when the river comes, it is
 //!   solved again. (Tests keep them, to measure the exploitability.)
 //!
-//! Averages are weighted by t³ (γ = 3; the engine has γ = 2), which gets
-//! closer to equilibrium in the same number of iterations.
-//!
 //! Every line is walked every iteration, also those the opponent doesn't take
-//! at the moment, for the reason given in `crate::solver`. Nothing can be won
-//! there, so it costs next to no time.
+//! at the moment, for the reason given in `crate::river_solver`. Nothing can be
+//! won there, so it costs next to no time.
 //!
-//! Payoffs, dead money and frozen nodes are as in the river solver
-//! (`crate::solver`). A river node's regrets are kept hand by hand, the
-//! turn's own action by action.
+//! Payoffs include the dead money of players who folded earlier in the hand
+//! (`Subgame::dead`): the winner of a fold takes it, and a showdown splits
+//! it, so a showdown for `s` chips each pays `s + dead/2` against every hand
+//! it beats or loses to plus `dead/2` against every hand it meets.
+//!
+//! Frozen nodes are as in the river solver. A river node's regrets are kept
+//! hand by hand, the turn's own action by action.
 
 use crate::cards::Card;
 use crate::hand_eval::eval7;
+use crate::index::{holes, H};
 use crate::lanes::{F4, LANES};
-use crate::showdown::{holes, H};
+use crate::solver::{Discount, Solver, TINY};
 use crate::subgame::{Kind, Subgame};
 
-const ALPHA: f64 = 1.5;
-const GAMMA: f64 = 3.0;
 /// River cards that go with a given pair of hands on a 4-card board.
 const RIVERS_PER_PAIR: f32 = 44.0;
 const NONE: usize = usize::MAX;
-/// Regrets this small are dropped now and then: an unused action's halves
-/// every iteration, and arithmetic on numbers near the smallest a float
-/// holds is slow.
-const TINY: f32 = 1e-20;
 /// Room for the running sums of a showdown: 3 per hand and a few more, and at
 /// most 1,081 hands fit a river board. A power of two, so that an index can
 /// be masked instead of checked.
@@ -110,26 +106,6 @@ enum Mode {
     Train,
     /// Best response against the average strategies.
     Best,
-}
-
-/// How much of the past an iteration keeps.
-#[derive(Clone, Copy)]
-struct Discount {
-    gain: f32,
-    loss: f32,
-    avg: f32,
-}
-
-impl Discount {
-    fn at(iteration: u32) -> Discount {
-        let t = (iteration - 1) as f64; // iterations already accumulated
-        let a = t.powf(ALPHA);
-        Discount {
-            gain: (a / (a + 1.0)) as f32,
-            loss: 0.5, // β = 0
-            avg: (t / (t + 1.0)).powf(GAMMA) as f32,
-        }
-    }
 }
 
 pub struct TurnSolver {
@@ -387,72 +363,17 @@ impl TurnSolver {
         }
     }
 
-    pub fn iterations(&self) -> u32 {
-        self.iterations
-    }
-
-    /// Run `iterations` more.
-    pub fn run(&mut self, iterations: u32) {
-        for _ in 0..iterations {
-            self.iterations += 1;
-            for p in 0..2 {
-                self.pass(p, Mode::Train, Discount::at(self.iterations));
-            }
-            if self.iterations % 50 == 0 {
-                let drop = |x: f32| if x.abs() < TINY { 0.0 } else { x };
-                self.regret.iter_mut().for_each(|x| *x = drop(*x));
-                self.river_regret.iter_mut().for_each(|x| *x = F4::new(x.lanes().map(drop)));
-            }
-        }
-    }
-
-    /// The average strategy at one of the turn's decisions (options × 1,326;
-    /// uniform for hands that weren't solved).
-    pub fn strategy(&self, node: u32) -> Vec<f32> {
-        let (q, n) = decision(&self.g, node as usize).expect("a decision");
-        let m = self.hands[q].len();
-        let s = match &self.frozen[node as usize] {
-            Some(f) => f.clone(),
-            None => shares(&self.sum[self.at[node as usize]..][..n * m], n, m),
-        };
-        let mut out = vec![1.0 / n as f32; n * H];
-        for a in 0..n {
-            for (&h, &x) in self.hands[q].iter().zip(&s[a * m..]) {
-                out[a * H + h as usize] = x;
-            }
-        }
-        out
-    }
-
     /// Each hand's counterfactual value when `p` best-responds to the other
     /// player's average strategy (0 for hands that weren't solved). Needs the
     /// river's averages.
     pub fn best_response_values(&mut self, p: usize) -> Vec<f32> {
         assert!(self.river_sum.len() == self.river_regret.len(), "the river's averages weren't kept");
-        let v = self.pass(p, Mode::Best, Discount { gain: 1.0, loss: 1.0, avg: 1.0 });
+        let v = self.pass(p, Mode::Best, Discount::NONE);
         let mut out = vec![0f32; H];
         for (&h, &x) in self.hands[p].iter().zip(&v) {
             out[h as usize] = x;
         }
         out
-    }
-
-    /// Exploitability of the average strategies, in chips per pair of hands
-    /// (`crate::solver::Solver::exploitability`). Needs the river's averages.
-    pub fn exploitability(&mut self) -> f64 {
-        let mut total = 0.0;
-        for p in 0..2 {
-            let v = self.best_response_values(p);
-            total += self.hands[p].iter().zip(&self.weight[p]).map(|(&h, &w)| v[h as usize] as f64 * w as f64).sum::<f64>();
-        }
-        let mut met = vec![0f32; self.hands[0].len()];
-        add_met(0, &self.hands, &self.same, &self.weight[1], 1.0, &mut met);
-        let pairs: f64 = met.iter().zip(&self.weight[0]).map(|(&m, &w)| m as f64 * w as f64).sum();
-        if pairs > 0.0 {
-            (total - self.g.dead as f64 * pairs) / pairs / 2.0
-        } else {
-            0.0
-        }
     }
 
     /// One traversal for player `p`: its counterfactual value for each of its
@@ -591,6 +512,71 @@ impl TurnSolver {
             };
         }
         std::mem::take(&mut value[0])
+    }
+}
+
+impl Solver for TurnSolver {
+    fn tree(&self) -> &Subgame {
+        &self.g
+    }
+
+    fn iterations(&self) -> u32 {
+        self.iterations
+    }
+
+    fn run(&mut self, iterations: u32) {
+        for _ in 0..iterations {
+            self.iterations += 1;
+            for p in 0..2 {
+                self.pass(p, Mode::Train, Discount::at(self.iterations));
+            }
+            if self.iterations % 50 == 0 {
+                let drop = |x: f32| if x.abs() < TINY { 0.0 } else { x };
+                self.regret.iter_mut().for_each(|x| *x = drop(*x));
+                self.river_regret.iter_mut().for_each(|x| *x = F4::new(x.lanes().map(drop)));
+            }
+        }
+    }
+
+    /// (Of the turn's decisions only.)
+    fn strategy(&self, node: u32) -> Vec<f32> {
+        let (q, n) = decision(&self.g, node as usize).expect("a decision");
+        let m = self.hands[q].len();
+        let s = match &self.frozen[node as usize] {
+            Some(f) => f.clone(),
+            None => shares(&self.sum[self.at[node as usize]..][..n * m], n, m),
+        };
+        let mut out = vec![1.0 / n as f32; n * H];
+        for a in 0..n {
+            for (&h, &x) in self.hands[q].iter().zip(&s[a * m..]) {
+                out[a * H + h as usize] = x;
+            }
+        }
+        out
+    }
+
+    /// (Only with the river's averages.)
+    fn exploitability(&mut self) -> Option<f64> {
+        if self.river_sum.len() != self.river_regret.len() {
+            return None;
+        }
+        let mut total = 0.0;
+        for p in 0..2 {
+            let v = self.best_response_values(p);
+            total += self.hands[p].iter().zip(&self.weight[p]).map(|(&h, &w)| v[h as usize] as f64 * w as f64).sum::<f64>();
+        }
+        let mut met = vec![0f32; self.hands[0].len()];
+        add_met(0, &self.hands, &self.same, &self.weight[1], 1.0, &mut met);
+        let pairs: f64 = met.iter().zip(&self.weight[0]).map(|(&m, &w)| m as f64 * w as f64).sum();
+        // The game is constant-sum: every hand pair's payoffs add up to the
+        // dead money (whoever wins the pot takes it), so the two best
+        // responses together exceed it, not zero, by twice the gap.
+        Some(if pairs > 0.0 { (total - self.g.dead as f64 * pairs) / pairs / 2.0 } else { 0.0 })
+    }
+
+    fn finish(&mut self) {
+        (self.rivers, self.batches) = (Vec::new(), Vec::new());
+        (self.river_regret, self.river_sum, self.scratch) = (Vec::new(), Vec::new(), Vec::new());
     }
 }
 

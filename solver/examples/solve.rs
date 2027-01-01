@@ -1,6 +1,7 @@
 //! Native reference for the WebAssembly check (`tests-wasm/check.mjs`):
 //! solves the JSON request on stdin with ranges read from the file named by
-//! the first argument (2 × 1,326 little-endian f32) and prints the answer.
+//! the first argument (1,326 little-endian f32 per player) and prints the
+//! answer.
 
 use std::io::Read;
 
