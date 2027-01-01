@@ -28,7 +28,7 @@ export default function StreakSection() {
       </div>
 
       <div className="setting-row">
-        <span id="show-streak-label">Show streak</span>
+        <span id="show-streak-label">Show streak during game</span>
         <button
           className="switch"
           role="switch"

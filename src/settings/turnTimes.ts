@@ -1,13 +1,11 @@
 import type { TurnTimes } from "../bot/turn-time";
 
-const seconds = (ms: number) => Math.max(1, Math.round(ms / 1000));
-
-/** How long a live turn decision takes on this device, from a full table to
- *  just two players left in the match: "about 3 to 8 seconds". `times` is
- *  undefined while that's being timed, null if it couldn't be. */
+/** How long a live turn decision takes on this device, in a line: one number,
+ *  halfway between a full table and just two players left in the match.
+ *  `times` is undefined while that's being timed, null if it couldn't be. */
 export function describeTurnTimes(times: TurnTimes | null | undefined): string {
-  if (!times) return "a few seconds";
-  const [full, two] = [seconds(times.fullTable), seconds(times.headsUp)];
-  if (two > full) return `about ${full} to ${two} seconds`;
-  return `about ${full} ${full === 1 ? "second" : "seconds"}`;
+  if (times === undefined) return "Timing this device…";
+  if (times === null) return "Takes a few seconds per decision.";
+  const seconds = Math.max(1, Math.round((times.fullTable + times.headsUp) / 2 / 1000));
+  return `Takes about ${seconds} ${seconds === 1 ? "second" : "seconds"} per decision on this device.`;
 }

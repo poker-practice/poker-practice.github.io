@@ -14,7 +14,7 @@ const FLAME_MS = 5000;
 
 // After the day's first hand, for a few seconds: the streak's flame and number
 // at the bottom left of the table, and the message beside it. Then nothing
-// (Settings shows the streak). Nothing with Show streak off (it still counts).
+// (Settings shows the streak). Nothing with "Show streak during game" off (it still counts).
 // `covered`: something else has the spot (the error banner on a phone).
 export default function Streak({ covered = false }: { covered?: boolean }) {
   const celebration = useCelebration();

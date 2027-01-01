@@ -127,7 +127,7 @@ thread:
    on the turn; what you bet is solved as you bet it, whatever the size. On a
    laptop a decision takes about 3 s with a full table and 8 s with two players
    left, who play far more hands. Settings times two typical decisions on your
-   device (`turn-time.ts`). The river is then solved from the ranges the turn's
+   device (`turn-time.ts`) and shows their average. The river is then solved from the ranges the turn's
    solve leads to.
 
 The strategy (34 GB) and card-group tables (7.7 GB) can't ship with the app.
@@ -273,8 +273,8 @@ src/
     BotsSection         the bots' minimum thinking time, live solving on
                         the turn
     MatchSection        auto-rebuy, or a freezeout
-    StreakSection       your streak and where it stands; the longest one;
-                        Show streak
+    StreakSection       your streak; the longest one; showing it during
+                        the game
     useOffline.tsx      offline mode's state (shared), wake lock, service worker
     eta.ts              the download's time left
     turnTimes.ts        a turn solve's time on this device, in words

@@ -2,18 +2,17 @@ import { describe, expect, it } from "vitest";
 import { describeTurnTimes } from "./turnTimes";
 
 describe("describeTurnTimes", () => {
-  it("gives both times in whole seconds", () => {
-    expect(describeTurnTimes({ fullTable: 3100, headsUp: 7600 })).toBe("about 3 to 8 seconds");
-    expect(describeTurnTimes({ fullTable: 1200, headsUp: 2700 })).toBe("about 1 to 3 seconds");
+  it("gives the average of the two times in whole seconds", () => {
+    expect(describeTurnTimes({ fullTable: 3100, headsUp: 7600 })).toBe("Takes about 5 seconds per decision on this device.");
+    expect(describeTurnTimes({ fullTable: 1200, headsUp: 2700 })).toBe("Takes about 2 seconds per decision on this device.");
   });
 
-  it("gives one when they come to the same", () => {
-    expect(describeTurnTimes({ fullTable: 300, headsUp: 900 })).toBe("about 1 second");
-    expect(describeTurnTimes({ fullTable: 1900, headsUp: 1700 })).toBe("about 2 seconds");
+  it("says at least a second", () => {
+    expect(describeTurnTimes({ fullTable: 100, headsUp: 300 })).toBe("Takes about 1 second per decision on this device.");
   });
 
   it("gives no number while it's timing, or if that fails", () => {
-    expect(describeTurnTimes(undefined)).toBe("a few seconds");
-    expect(describeTurnTimes(null)).toBe("a few seconds");
+    expect(describeTurnTimes(undefined)).toBe("Timing this device…");
+    expect(describeTurnTimes(null)).toBe("Takes a few seconds per decision.");
   });
 });

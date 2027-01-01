@@ -56,6 +56,7 @@ export default function BotsSection() {
               enterKeyHint="done"
               autoComplete="off"
               aria-labelledby="min-think-label"
+              aria-describedby="min-think-note"
               value={text ?? String(seconds)}
               placeholder={String(seconds)}
               onFocus={() => setText("")}
@@ -73,6 +74,9 @@ export default function BotsSection() {
           </button>
         </div>
       </div>
+      <p id="min-think-note" className="setting-note">
+        Purely to make the game easier to follow.
+      </p>
 
       <div className="setting-row">
         <span id="live-turn-label">Live solving on the turn</span>
@@ -81,12 +85,15 @@ export default function BotsSection() {
           role="switch"
           aria-checked={liveTurn}
           aria-labelledby="live-turn-label"
-          aria-describedby="live-turn-note"
+          aria-describedby="live-turn-note live-turn-time"
           onClick={() => setLiveTurn(!liveTurn)}
         />
       </div>
       <p id="live-turn-note" className="setting-note">
-        The bot plays better one-on-one, but takes {describeTurnTimes(times)} per decision.
+        The bot plays better one-on-one.
+      </p>
+      <p id="live-turn-time" className="setting-note">
+        {describeTurnTimes(times)}
       </p>
     </>
   );
