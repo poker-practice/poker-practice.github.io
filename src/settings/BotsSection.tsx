@@ -90,7 +90,7 @@ export default function BotsSection() {
         />
       </div>
       <p id="live-turn-note" className="setting-note">
-        The bot plays better one-on-one.
+        The bot plays better one-on-one at the turn.
       </p>
       <p id="live-turn-time" className="setting-note">
         {describeTurnTimes(times)}
