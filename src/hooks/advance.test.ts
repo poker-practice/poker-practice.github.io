@@ -116,6 +116,40 @@ describe('advance', () => {
   });
 });
 
+describe('once the human folds', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it('ends the hand there: no bot plays on, and nothing waits', async () => {
+    // Before the flop (the bots called, and some are still to act), and on it.
+    const preflop = await toHuman();
+    const called = run(fakeBot(), applyAction(preflop, { type: 'call' }));
+    await vi.runAllTimersAsync();
+    for (const s of [preflop, await called.done]) {
+      for (const min of [0, 3000]) {
+        // (Folding when you could check isn't offered, but it ends the same way.)
+        const start = applyAction(s, { type: 'fold' });
+        const bot = fakeBot();
+        const r = run(bot, start, { min, cancelled: false, rebuys: true });
+        // All in the same step, without an await.
+        expect(r.states).toHaveLength(1);
+        await vi.runAllTimersAsync();
+        const end = await r.done;
+        expect(r.states).toEqual([end]);
+        expect(r.times).toEqual([0]);
+        expect(r.thinks).toEqual([]);
+        expect(bot.moves).toBe(0);
+        expect(bot.warm).not.toHaveBeenCalled();
+        expect(end.phase).toBe('hand-over');
+        expect(end.results).toBeTruthy();
+        expect(end.community).toEqual(s.community);
+        expect(end.rebuys).toBe(true); // the setting as the hand ends
+        expect(end.players.reduce((sum, p) => sum + p.stack, 0)).toBe(1200);
+      }
+    }
+  });
+});
+
 describe('rebuys', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
@@ -211,16 +245,6 @@ describe('the minimum thinking time', () => {
     await r.done;
     expect(r.states.at(-1)!.results!.reveal).toBe(false);
     expect(r.times.at(-1)).toBe(r.times.at(-2));
-  });
-
-  it("doesn't wait or pause once the human folds", async () => {
-    const start = applyAction(await toHuman(), { type: 'fold' });
-    const r = run(fakeBot(), start, pace(3000));
-    await vi.runAllTimersAsync();
-    const end = await r.done;
-    expect(end.results).toBeTruthy();
-    expect(r.times.at(-1)).toBe(0);
-    expect(r.thinks).toEqual([]);
   });
 
   it('lets a waiting bot go when the setting is lowered', async () => {

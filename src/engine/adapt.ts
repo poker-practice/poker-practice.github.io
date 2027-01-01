@@ -46,12 +46,14 @@ export function toGameState(s: EngineState): GameState {
   // A hand that ends the match (phase 'match-over') can still be a showdown.
   const showdown =
     (s.phase === "hand-over" || s.phase === "match-over") && !!s.results?.reveal;
+  // All-in hands are shown even when the hand ends before the river (endHand).
+  const boardDealt = s.community.length === 5;
 
   const players: Player[] = s.players.map((p: EnginePlayer) => {
     const inHand = p.status === "active" || p.status === "allin";
     const mucked = showdown && (s.results?.mucked ?? []).includes(p.id);
     const handDescription =
-      showdown && inHand && !mucked
+      showdown && boardDealt && inHand && !mucked
         ? categoryName(evaluate7([...p.holeCards, ...s.community]))
         : undefined;
     return {

@@ -75,7 +75,7 @@ export default function BotsSection() {
         </div>
       </div>
       <p id="min-think-note" className="setting-note">
-        Each bot takes at least this long to act, so hands are easier to follow. At 0, bots act as soon as they've decided. After you fold, the rest of the hand plays at full speed.
+        Each bot takes at least this long to act, so hands are easier to follow. At 0, bots act as soon as they've decided.
       </p>
 
       <div className="setting-row">

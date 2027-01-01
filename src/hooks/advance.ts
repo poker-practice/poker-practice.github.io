@@ -1,7 +1,7 @@
 // Running a hand forward through the bots' moves, showing each as it
 // arrives. Kept apart from the React hook so it can be tested with a fake
 // bot.
-import { advanceStreet, applyAction } from "../engine/game";
+import { advanceStreet, applyAction, endHand } from "../engine/game";
 import type { Action, EngineState } from "../engine/game";
 
 // The bots' engine as advance() uses it (bot/client.ts in the app).
@@ -66,24 +66,30 @@ async function hold(since: number, ms: () => number, cancelled: () => boolean): 
   }
 }
 
-// The table keeps to the player's pace while they're in the hand (all-in
-// too); once they fold, the rest plays out at full speed.
-const humanIn = (s: EngineState) => s.players.some((p) => p.isHuman && p.status !== "folded");
+// The human folded, with the hand still to be decided.
+const humanFolded = (s: EngineState) =>
+  (s.phase === "betting" || s.phase === "street-complete") && s.players.some((p) => p.isHuman && p.status === "folded");
 
 const playersIn = (s: EngineState) => s.players.filter((p) => p.status === "active" || p.status === "allin").length;
 
 // Run the engine forward until a human decision is required or the hand or
-// match ends. Bounded by a generous step cap purely as a runaway-loop
+// match ends. Once the human folds, the hand ends there: the bots don't play
+// it out (endHand). Bounded by a generous step cap purely as a runaway-loop
 // backstop.
 export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promise<EngineState> {
   let s = state;
+  if (humanFolded(s)) {
+    s = endHand({ ...s, rebuys: hooks.rebuys() });
+    hooks.onState(s);
+    return s;
+  }
   const pauseMs = () => (hooks.minThinkMs() > 0 ? STREET_PAUSE_MS : 0);
   for (let step = 0; step < 10000 && !hooks.cancelled(); step++) {
     if (s.phase === "street-complete") {
       // With no pause, go straight on: even an await that doesn't wait could
       // draw a frame in between. (With everyone else folded, the last move
       // stays up beside the result.)
-      if (pauseMs() > 0 && humanIn(s) && playersIn(s) > 1) {
+      if (pauseMs() > 0 && playersIn(s) > 1) {
         await hold(performance.now(), pauseMs, hooks.cancelled);
         if (hooks.cancelled()) break;
       }
@@ -107,7 +113,7 @@ export async function advance(state: EngineState, bot: Bot, hooks: Hooks): Promi
         let action: Action;
         try {
           action = await bot.bestMove(s);
-          if (hooks.minThinkMs() > 0 && humanIn(s)) await hold(since, hooks.minThinkMs, hooks.cancelled);
+          if (hooks.minThinkMs() > 0) await hold(since, hooks.minThinkMs, hooks.cancelled);
         } catch (err) {
           throw new AdvanceError(err instanceof Error ? err.message : String(err), s, err);
         } finally {

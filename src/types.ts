@@ -55,6 +55,8 @@ export interface Winner {
   seat: number;
   // What the player gained in the hand: chips won, less chips put in.
   amountWon: number;
+  // How: their hand ("Two Pair"), "opponents folded", or "54% equity" when the
+  // human's fold ended the hand.
   handDescription: string;
 }
 
@@ -67,12 +69,13 @@ export interface GameState {
   totalPot: number;
   dealerSeat: number;
   humanSeat: number;
-  // True only when the hand reached a real showdown. On a fold-win (everyone
-  // else folded) it's false, so the winner's hole cards stay concealed.
+  // True when the hands still in are shown: at a showdown, or when the human
+  // folded with the others already all-in. On a fold-win (everyone else folded)
+  // it's false, so the winner's hole cards stay concealed.
   showdown: boolean;
   // The players who came out of the hand ahead.
   winners: Winner[];
-  // A showdown that left no one ahead: tied hands got back what they put in.
+  // No one came out ahead: the players still in got back what they put in.
   splitPot: boolean;
   actionOnSeat: number;
   humanCanAct: boolean;

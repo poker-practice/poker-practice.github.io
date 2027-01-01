@@ -23,8 +23,10 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   with **Retry**. With [offline mode](#offline-mode) on, they don't need it.
 - **Minimum thinking time** (in Settings, 0 seconds unless you change it):
   each bot takes at least that long to act, and the table holds for a second
-  before each new card and before a showdown, so you can follow the hand. Once
-  you fold, the rest plays at full speed.
+  before each new card and before a showdown, so you can follow the hand.
+- **Folding ends the hand**: the bots don't play it out without you. The
+  players still in split the pot by their equity, and you can deal the next
+  hand. See [Rules](#rules--setup).
 - **Live solving on the turn** (in Settings, off unless you turn it on): when
   it's just you and one bot by the turn, the bot solves its turn decisions on
   the spot, as it always does on the river. It plays better that way, and takes
@@ -67,6 +69,15 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   river's last bettor or raiser (or the first seat left of the button if the
   river was checked through); a hand beaten by one already shown is mucked
   (MUCK tab, cards face down).
+- **When you fold** with two or more players still in, the hand ends there. They
+  split the pot by their **equity**, in whole dollars: how often each hand would
+  win, over every way the rest of the board could come. As in any equity
+  calculator, folded cards count as unknown. The betting ends as if everyone had
+  been all-in: a player who hadn't matched the last bet can win only as much from
+  each of the others as they put in, and what no one matched goes back. No one
+  shows their cards, unless they were all-in with nothing left to decide. If your
+  fold leaves one player, or ends the betting on the river, the hand was over
+  anyway: that player takes the pot, or it goes to showdown.
 - **Button** rotates each hand; blinds are posted by the next live seats (with
   the heads-up small-blind-on-the-button rule once the table shrinks).
 - **Freezeout** (the default): a bot that busts is out. The game ends when
@@ -87,8 +98,9 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   ends, as a dealer hands back an uncalled bet. The side pots shown are only
   the chips already gathered into the middle.
 - **Results** list each player who came out of the hand ahead, with what they
-  gained (chips won, less chips put in). A showdown that leaves no one ahead
-  says **Split pot**.
+  gained (chips won, less chips put in) and how: their hand, or their equity if
+  your fold ended it (their part of the whole pot, side pots included). If no one
+  is ahead, they say **Split pot**.
 
 ## How the bots work
 
@@ -195,7 +207,9 @@ version and the `wasm32-unknown-unknown` target; `npm run dev`,
   (freezeout and rebuys) with every seat on the random bot, checking that no
   chips are made or lost, no stack goes negative, every hand finishes, no chips
   no one matched are left in the pot, each hand's winners are exactly the
-  players who came out ahead, and a match ends just when it should.
+  players who came out ahead, no one wins more than they matched, and a match
+  ends just when it should. Some of the hands the first seat folds end there, as
+  yours do; the rest are played out.
 - `npm run icons` re-renders the app icons (`public/apple-touch-icon.png`,
   `public/icons/*.png`) from `scripts/icon.svg` with headless Chrome
   (`CHROME=/path/to/chrome` to use another binary). `public/favicon.svg` is the
@@ -236,7 +250,8 @@ src/
   hooks/
     useGameState.ts     holds engine state; runs the bots, the thinking bar
                         and the error banner
-    advance.ts          plays the bots' moves and streets to your next turn
+    advance.ts          plays the bots' moves and streets to your next turn,
+                        and ends the hand once you fold
   bot/                  the CFR bots (see How the bots work)
     client.ts           the page's side: bestMove, offline calls,
                         shutdown (another tab took over)
@@ -270,6 +285,8 @@ src/
   engine/
     cards.ts            52-card deck, shuffle, card formatting
     evaluator.ts        best-5-of-7 hand ranking + comparison
+    equity.ts           each hand's exact share of the pots, for a hand that
+                        ends when you fold
     game.ts             pure NLHE rules — no React, no side effects
     random.ts           a random bot (used by simulate)
     saved.ts            the match saved in localStorage between hands

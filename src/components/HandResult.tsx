@@ -21,10 +21,10 @@ export default function HandResult({ winners, players, splitPot, gameOverMessage
       {winners.map((w, i) => {
         const player = players[w.seat];
         const verb = player.isHuman ? "win" : "wins";
+        // "with Two Pair", "(opponents folded)", "(54% equity)".
+        const how = w.handDescription;
         const desc =
-          w.handDescription === "opponents folded"
-            ? "(opponents folded)"
-            : `with ${w.handDescription}`;
+          how === "opponents folded" || how.endsWith("% equity") ? `(${how})` : `with ${how}`;
         return (
           <div key={i} className="winner-line">
             {player.name} {verb} {dollars(w.amountWon)} {desc}
