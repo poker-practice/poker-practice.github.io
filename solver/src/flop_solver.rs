@@ -42,7 +42,7 @@ pub struct FlopSolver {
     net: Arc<Net>,
     nodes: Vec<Node>,
     /// The lines that lead to the turn: their nodes, pots and depths.
-    lines: Vec<usize>,
+    pub lines: Vec<usize>,
     pots: Vec<f32>,
     depths: Vec<[f32; 8]>,
     allins: Vec<usize>,
@@ -55,7 +55,7 @@ pub struct FlopSolver {
     value: Vec<[Vec<F4>; 2]>,
     /// Per line: both ranges added up over the rounds, and what the net says
     /// betting adds to each hand's equity.
-    ranges: [Vec<F4>; 2],
+    pub ranges: [Vec<F4>; 2],
     adds: [Vec<F4>; 2],
     iteration: u32,
 }

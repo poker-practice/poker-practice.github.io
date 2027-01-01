@@ -20,9 +20,9 @@ use super::showdown::{eval7, holes, H};
 const PANEL: usize = 16;
 const PV: usize = PANEL / LANES;
 /// Numbers the net reads about a hand.
-const INPUTS: usize = 97;
+pub const INPUTS: usize = 97;
 /// Functions of the chips left to bet, in pots.
-const DEPTHS: usize = 8;
+pub const DEPTHS: usize = 8;
 
 /// Vectors needed for `n` numbers, in whole panels.
 pub fn width(n: usize) -> usize {
@@ -196,9 +196,9 @@ impl Net {
 }
 
 /// How every hand does on every run-out of a flop.
-struct Runouts {
+pub struct Runouts {
     /// The hands the flop allows, and each hand's place among them.
-    hands: Vec<usize>,
+    pub hands: Vec<usize>,
     place: Vec<usize>,
     count: usize,
     /// [run-out][hand]: its rank in the order of strength from 1 up, 0 if it
@@ -209,7 +209,7 @@ struct Runouts {
 }
 
 impl Runouts {
-    fn new(flop: [u8; 3]) -> Runouts {
+    pub fn new(flop: [u8; 3]) -> Runouts {
         let hs = holes();
         let hands: Vec<usize> = (0..H).filter(|&h| !hs[h].iter().any(|c| flop.contains(c))).collect();
         let n = hands.len();
@@ -251,7 +251,7 @@ impl Runouts {
     /// What the net reads about hand `h`: its ranks, how it fits the flop,
     /// the flop's ranks, and its strength over the run-outs (ten points, best
     /// first, their mean and spread). No suit names.
-    fn inputs(&self, flop: [u8; 3], h: usize, out: &mut [f32]) {
+    pub fn inputs(&self, flop: [u8; 3], h: usize, out: &mut [f32]) {
         let mut cards = holes()[h];
         cards.sort_unstable_by_key(|c| (c % 13, c / 13));
         let [low, high] = cards;
@@ -299,7 +299,7 @@ impl Runouts {
 
     /// Half of (wins − losses) of every hand of `a` against every one of `b`,
     /// all-in on the flop, `b`'s along the rows; 0 for hands that share a card.
-    fn equity(&self, a: &[u16], b: &[u16]) -> Vec<f32> {
+    pub fn equity(&self, a: &[u16], b: &[u16]) -> Vec<f32> {
         let n = self.hands.len();
         let at = |x: &[u16]| x.iter().map(|&h| self.place[h as usize]).collect::<Vec<usize>>();
         let (pa, pb) = (at(a), at(b));
