@@ -75,7 +75,7 @@ export default function BotsSection() {
         </div>
       </div>
       <p id="min-think-note" className="setting-note">
-        Purely to make the game easier to follow.
+        Only makes the game easier to follow. Does not improve the strength of the bot.
       </p>
 
       <div className="setting-row">
