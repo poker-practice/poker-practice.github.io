@@ -13,8 +13,9 @@
 //!   solved again. (Tests keep them, to measure the exploitability.)
 //!
 //! Every line is walked every iteration, also those the opponent doesn't take
-//! at the moment, for the reason given in `crate::river_solver`. Nothing can be
-//! won there, so it costs next to no time.
+//! at the moment, and the opponent slips up now and then, for the reasons given
+//! in `crate::river_solver`. Where it doesn't go, nothing can be won, so those
+//! lines cost next to no time.
 //!
 //! Payoffs include the dead money of players who folded earlier in the hand
 //! (`Subgame::dead`): the winner of a fold takes it, and a showdown splits
@@ -28,7 +29,7 @@ use crate::cards::Card;
 use crate::hand_eval::eval7;
 use crate::index::{holes, H};
 use crate::lanes::{F4, LANES};
-use crate::solver::{Discount, Solver, TINY};
+use crate::solver::{slip, Discount, Solver, TINY};
 use crate::subgame::{Kind, Subgame};
 
 /// River cards that go with a given pair of hands on a 4-card board.
@@ -101,9 +102,10 @@ struct Batch {
     options: [usize; 2],
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Mode {
-    Train,
+    /// The other player takes every option this often on top of its strategy.
+    Train { slip: f32 },
     /// Best response against the average strategies.
     Best,
 }
@@ -400,9 +402,13 @@ impl TurnSolver {
                 Some(f) => f.clone(),
                 None => shares(&(if mode == Mode::Best { &*sum } else { &*regret })[at[i]..][..n * m], n, m),
             };
+            let slip = match mode {
+                Mode::Train { slip } if who != p && frozen[i].is_none() => slip,
+                _ => 0.0,
+            };
             for (a, &kid) in g.children(&g.nodes[i]).iter().enumerate() {
                 reach[1 - who][kid as usize] = reach[1 - who][i].clone();
-                reach[who][kid as usize] = reach[who][i].iter().zip(&s[a * m..]).map(|(r, x)| r * x).collect();
+                reach[who][kid as usize] = reach[who][i].iter().zip(&s[a * m..]).map(|(r, x)| r * (x + slip)).collect();
             }
             played[i] = s;
         }
@@ -412,7 +418,7 @@ impl TurnSolver {
             (0..hands[x].len()).map(|h| F4::new(b.lines.map(|c| if c == NONE { 0.0 } else { reach[x][c][h] }))).collect()
         };
         let theirs: Vec<Vec<F4>> = batches.iter().map(|b| gather(q, b)).collect();
-        let mine: Vec<Vec<F4>> = if averages && mode == Mode::Train { batches.iter().map(|b| gather(p, b)).collect() } else { Vec::new() };
+        let mine: Vec<Vec<F4>> = if averages && mode != Mode::Best { batches.iter().map(|b| gather(p, b)).collect() } else { Vec::new() };
         let mut won = vec![vec![F4::ZERO; hands[p].len()]; batches.len()];
         for (c, river) in rivers.iter().enumerate() {
             let [np, nq] = [p, q].map(|x| river.order[x].hands.len());
@@ -495,7 +501,7 @@ impl TurnSolver {
                                 *x += s * y;
                             }
                         }
-                        if mode == Mode::Train && frozen[i].is_none() {
+                        if mode != Mode::Best && frozen[i].is_none() {
                             for (a, c) in kids.iter().enumerate() {
                                 let o = at[i] + a * m;
                                 for ((r, y), x) in regret[o..o + m].iter_mut().zip(c).zip(&v) {
@@ -528,7 +534,7 @@ impl Solver for TurnSolver {
         for _ in 0..iterations {
             self.iterations += 1;
             for p in 0..2 {
-                self.pass(p, Mode::Train, Discount::at(self.iterations));
+                self.pass(p, Mode::Train { slip: slip(self.iterations) }, Discount::at(self.iterations));
             }
             if self.iterations % 50 == 0 {
                 let drop = |x: f32| if x.abs() < TINY { 0.0 } else { x };
@@ -744,7 +750,7 @@ impl Walk<'_> {
             value.fill(F4::ZERO);
             let (share, scratch) = scratch.split_at_mut(if rp.is_empty() { 0 } else { n * m });
             if !rp.is_empty() {
-                options!(n, split(&self.regret[here.clone()], rp, share, m));
+                options!(n, split(&self.regret[here.clone()], 0.0, rp, share, m));
                 for (k, sums) in self.sum[here.clone()].chunks_exact_mut(n).enumerate() {
                     for (a, s) in sums.iter_mut().enumerate() {
                         *s = *s * self.avg + share[a * m + k];
@@ -786,8 +792,11 @@ impl Walk<'_> {
         } else {
             let m = ro.len() - 1;
             let (reach, scratch) = scratch.split_at_mut(n * (m + 1));
-            let from = if self.mode == Mode::Best { &self.sum[at..at + n * m] } else { &self.regret[at..at + n * m] };
-            let taken = options!(n, split(from, &ro[..m], reach, m + 1));
+            let (from, slip) = match self.mode {
+                Mode::Train { slip } => (&*self.regret, slip),
+                Mode::Best => (&*self.sum, 0.0),
+            };
+            let taken = options!(n, split(&from[at..at + n * m], slip, &ro[..m], reach, m + 1));
             for (a, &kid) in node.kids.iter().enumerate() {
                 let ro = &mut reach[a * (m + 1)..][..m + 1];
                 ro[m] = F4::ZERO;
@@ -799,11 +808,11 @@ impl Walk<'_> {
 
 /// Splits each hand's `reach` over its `N` options by `x` (regrets or strategy
 /// sums, hand by hand): each option's share of what is above 0, or equal
-/// shares if nothing is. Option `a`'s go to `out` from `a * stride` on.
-/// Returns which options any hand takes.
+/// shares if nothing is, and `slip` on top. Option `a`'s go to `out` from
+/// `a * stride` on. Returns which options any hand takes.
 #[inline(always)]
-fn split<const N: usize>(x: &[F4], reach: &[F4], out: &mut [F4], stride: usize) -> [bool; MAX_OPTIONS] {
-    let even = F4::splat(1.0 / N as f32);
+fn split<const N: usize>(x: &[F4], slip: f32, reach: &[F4], out: &mut [F4], stride: usize) -> [bool; MAX_OPTIONS] {
+    let (even, slip) = (F4::splat(1.0 / N as f32), F4::splat(slip));
     let mut any = [F4::ZERO; N];
     let mut rows = out.chunks_mut(stride);
     let rows: [&mut [F4]; N] = std::array::from_fn(|_| &mut rows.next().expect("a row per option")[..reach.len()]);
@@ -812,7 +821,7 @@ fn split<const N: usize>(x: &[F4], reach: &[F4], out: &mut [F4], stride: usize) 
         let total = x.iter().fold(F4::ZERO, |t, &y| t + y);
         let (per, rest) = (r.over(total), (r * even).unless(total));
         for a in 0..N {
-            let y = x[a] * per + rest;
+            let y = x[a] * per + rest + r * slip;
             any[a] = any[a] + y;
             rows[a][k] = y;
         }

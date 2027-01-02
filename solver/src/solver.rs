@@ -13,6 +13,18 @@ const GAMMA: f64 = 3.0;
 /// holds is slow.
 pub const TINY: f32 = 1e-20;
 
+/// How often a player takes every option on top of its strategy, with all its
+/// hands, while another one learns: a little in every tenth iteration (they
+/// count from 1). Without these slips there would be no answer to a bet that no
+/// hand ever has a reason to make.
+pub fn slip(iteration: u32) -> f32 {
+    if iteration % 10 == 0 {
+        1e-5
+    } else {
+        0.0
+    }
+}
+
 pub trait Solver {
     fn tree(&self) -> &Subgame;
 

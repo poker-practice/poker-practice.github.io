@@ -31,7 +31,7 @@
 //! go into its averages: they are what it plays if the opponent takes the line
 //! after all (`Walk::untaken`). And for the lines that are never worth taking,
 //! the opponents slip up in every tenth iteration, each taking every option
-//! with all its hands a little (`SLIP`), so that `p` has an answer to those
+//! with all its hands a little (`slip`), so that `p` has an answer to those
 //! too.
 //!
 //! Re-solving is unsafe: the root ranges are taken as given. Decisions can be
@@ -43,12 +43,9 @@ use crate::hand_eval::eval7;
 use crate::index::{holes, H};
 use crate::lanes::{F4, LANES};
 use crate::rules::{ActionType, SEATS};
-use crate::solver::{Discount, Solver, TINY};
+use crate::solver::{slip, Discount, Solver, TINY};
 use crate::subgame::{Kind, Subgame};
 
-/// What share of a hand slips into each option, and in which iterations.
-const SLIP: f32 = 1e-5;
-const SLIP_EVERY: u32 = 10;
 const NONE: usize = usize::MAX;
 
 /// A player's hands on this board, weakest first. The last vector is filled up
@@ -350,9 +347,8 @@ impl Solver for RiverSolver {
     fn run(&mut self, iterations: u32) {
         for _ in 0..iterations {
             self.iterations += 1;
-            let slip = if self.iterations % SLIP_EVERY == 0 { SLIP } else { 0.0 };
             for p in 0..self.hands.len() {
-                self.pass(p, Mode::Train { slip }, Discount::at(self.iterations));
+                self.pass(p, Mode::Train { slip: slip(self.iterations) }, Discount::at(self.iterations));
             }
             if self.iterations % 50 == 0 {
                 self.regret.iter_mut().for_each(|x| *x = F4::new(x.lanes().map(|x| if x.abs() < TINY { 0.0 } else { x })));

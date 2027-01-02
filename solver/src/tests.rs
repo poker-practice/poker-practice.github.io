@@ -377,6 +377,27 @@ fn turn_bets_the_opponent_gives_up_are_still_answered_well() {
     assert!(pct < 0.1, "{pct}% of the pot");
 }
 
+/// The same when the first player has threes and the other one all kinds of
+/// high cards. Here no hand ever has a reason to go all-in, and only the slips
+/// teach the other player to call.
+#[test]
+fn turn_bets_that_no_hand_ever_makes_are_answered_well() {
+    let (_, board, _) = full_houses(Street::Turn);
+    let s = multiway(Street::Turn, 1, [200; SEATS], 2);
+    let g = subgame::build(&s, &[], &LiveMenu::turn()).unwrap();
+    let pairs = ["AA", "KK", "QQ", "JJ", "TT", "99", "88"];
+    let others = ["AK", "AQ", "AJ", "AT", "A9", "A8", "KQ", "KJ", "KT", "K9", "QJ", "QT", "JT"];
+    let ranges = [hands_of(&["33"]), hands_of(&[&pairs[..], &others].concat())];
+    let mut sv = TurnSolver::new(g, &board[..].try_into().unwrap(), &ranges, vec![], true);
+    sv.run(150);
+    let folded = aces_full_folded(&sv.g, |i| sv.strategy(i));
+    eprintln!("threes on the turn: aces full fold {folded:?}");
+    assert!(folded.len() == 4 && folded.iter().all(|x| x.1 < 1e-3), "aces full fold: {folded:?}");
+    let pct = gain(&mut sv);
+    eprintln!("threes on the turn: {pct:.3}% of the pot");
+    assert!(pct < 0.1, "{pct}% of the pot");
+}
+
 #[test]
 fn real_off_menu_actions_are_inserted() {
     let s = at_street(Street::River, 3);
