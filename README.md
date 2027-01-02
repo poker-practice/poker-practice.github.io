@@ -138,8 +138,10 @@ thread:
    (33%, 75% or 150% of the pot, raises of a pot, all-in). Instead of playing
    out the turn and river, the solver asks a small neural net
    (`solver/nets/flop.bin`, 4.7 MB) what every hand is worth when the turn card
-   comes. It takes about a second. With more than 45 times the pot left to bet,
-   more than the net has seen, the strategy plays the flop.
+   comes. It learned that from
+   [GTOpen's leaf values](https://huggingface.co/datasets/GTOpen/gtopen-leaf-values)
+   (CC BY 4.0). A decision takes about a second. With more than 45 times the pot
+   left to bet, more than the net has seen, the strategy plays the flop.
 
 The strategy (34 GB) and card-group tables (7.7 GB) can't ship with the app.
 They are cut into small zstd pieces, packed into content-named files in a
