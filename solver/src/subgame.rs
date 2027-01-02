@@ -8,21 +8,22 @@
 //! the turn card would come: those chance nodes have no children, and an
 //! all-in before it is a showdown.
 //!
-//! Two players are left in the hand (`seats`, solver players 0 and 1); the
-//! others have folded or sit out, and the chips the folded ones put in are
-//! dead money (`Subgame::dead`) that goes to whoever wins the pot.
+//! The players left in the hand are `seats` (solver players 0, 1, …): two, or
+//! on the river up to six. The others have folded or sit out, and the chips the
+//! folded ones put in are dead money (`Subgame::dead`) that goes to whoever wins
+//! the pot.
 //!
 //! Built by driving the rules port, like `crate::tree`, so every action is
 //! legal under the app's rules and records exactly as the real hand does.
 
-use crate::rules::{Action, ActionType, Phase, State, Status, Street};
+use crate::rules::{build_pots, Action, ActionType, Phase, State, Status, Street, SEATS};
 
 use crate::replay::HistAction;
-use crate::menu::LiveMenu;
+use crate::menu::{LiveMenu, MULTIWAY_ALL_IN};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    /// The player to act (0 or 1, the index into `Subgame::seats`).
+    /// The player to act (an index into `Subgame::seats`).
     Decision(u8),
     /// The next street's card.
     Chance,
@@ -31,13 +32,24 @@ pub enum Kind {
     Showdown,
 }
 
+/// The main pot or a side pot at an end of the hand.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pot {
+    pub chips: i32,
+    /// The players who can win it, a bit each (`1 << player`).
+    pub players: u8,
+}
+
 #[derive(Clone, Debug)]
 pub struct Node {
     pub kind: Kind,
     /// After the chance node: one copy per river card.
     pub river: bool,
-    /// Chips each of the two players has put in over the whole hand.
-    pub contrib: [i32; 2],
+    /// Chips each player has put in over the whole hand.
+    pub contrib: [i32; SEATS],
+    /// At an end: the pots, as the rules make them of everyone's chips. (Chips
+    /// no one matched are a pot that only the player who bet them can win.)
+    pub pots: Vec<Pot>,
     /// Children are `kids[first..first + n]`.
     pub first: u32,
     pub n: u32,
@@ -58,12 +70,12 @@ pub struct Subgame {
     pub path_edges: Vec<u32>,
     /// Whether real action `i` was off the menu (added to the tree).
     pub path_inserted: Vec<bool>,
-    /// Pot at the root: both players' contributions plus the dead money.
+    /// Pot at the root: the players' contributions plus the dead money.
     pub pot: i32,
     /// Chips put in by players who folded earlier in the hand.
     pub dead: i32,
-    /// The real seats of solver players 0 and 1.
-    pub seats: [usize; 2],
+    /// The real seats of solver players 0, 1, ….
+    pub seats: Vec<usize>,
 }
 
 impl Subgame {
@@ -95,34 +107,53 @@ impl Subgame {
     pub fn player_of(&self, seat: usize) -> Option<usize> {
         self.seats.iter().position(|&s| s == seat)
     }
+
+    /// The option (0..n) that real action `a` is at `node`, and the node it
+    /// leads to, if the tree has it.
+    pub fn step(&self, node: u32, a: &HistAction) -> Option<(usize, u32)> {
+        let nd = &self.nodes[node as usize];
+        let Kind::Decision(q) = nd.kind else { return None };
+        let e = self.records(nd).iter().position(|&rec| rec == (a.kind, a.to))?;
+        (self.seats[q as usize] == a.seat).then(|| (e, self.children(nd)[e]))
+    }
+
+    /// The node that the street's first real actions lead to, if the tree has
+    /// them all.
+    pub fn follow(&self, actions: &[HistAction]) -> Option<u32> {
+        actions.iter().try_fold(0, |node, a| Some(self.step(node, a)?.1))
+    }
 }
 
-/// The two seats still in the hand at `s`, when exactly two are (no one else
-/// active or all-in).
-pub fn two_left(s: &State) -> Option<[usize; 2]> {
-    let live: Vec<usize> = (0..s.players.len()).filter(|&i| matches!(s.players[i].status, Status::Active | Status::AllIn)).collect();
-    (live.len() == 2).then(|| [live[0], live[1]])
+/// The seats still in the hand at `s` (active or all-in).
+pub fn in_hand(s: &State) -> Vec<usize> {
+    (0..s.players.len()).filter(|&i| matches!(s.players[i].status, Status::Active | Status::AllIn)).collect()
 }
 
 struct Builder<'a> {
     g: Subgame,
     forced: &'a [HistAction],
     menu: &'a LiveMenu,
+    multiway_menu: LiveMenu,
     river_menu: LiveMenu,
     err: Option<String>,
 }
 
-/// The tree from `start` (a state at the start of a street, betting
-/// open, exactly two players in the hand) with the street's real actions
-/// `forced` taken so far. `menu` is the street's; the river of a turn tree
-/// has `LiveMenu::river_in_turn`.
+/// The tree from `start` (a state at the start of a street after the flop,
+/// betting open; before the river, exactly two players in the hand) with the
+/// street's real actions `forced` taken so far. `menu` is the street's while two
+/// players are in; with more it is `LiveMenu::multiway`, and the river of a turn
+/// tree has `LiveMenu::river_in_turn`. (All-in comes on top, within
+/// `MULTIWAY_ALL_IN`.)
 pub fn build(start: &State, forced: &[HistAction], menu: &LiveMenu) -> Result<Subgame, String> {
     if start.phase != Phase::Betting || start.street == Street::Preflop {
         return Err(format!("live solves start after the flop comes, with betting open, not {:?} {:?}", start.street, start.phase));
     }
-    let seats = two_left(start).ok_or("live solves need exactly two players in the hand")?;
+    let seats = in_hand(start);
+    if start.street != Street::River && seats.len() != 2 {
+        return Err(format!("live solves before the river need exactly two players in the hand, not {}", seats.len()));
+    }
     let pot: i32 = start.players.iter().map(|p| p.commit).sum();
-    let dead = pot - start.players[seats[0]].commit - start.players[seats[1]].commit;
+    let dead = pot - seats.iter().map(|&i| start.players[i].commit).sum::<i32>();
     let mut b = Builder {
         g: Subgame {
             nodes: Vec::new(),
@@ -139,6 +170,7 @@ pub fn build(start: &State, forced: &[HistAction], menu: &LiveMenu) -> Result<Su
         },
         forced,
         menu,
+        multiway_menu: LiveMenu::multiway(),
         river_menu: LiveMenu::river_in_turn(),
         err: None,
     };
@@ -160,8 +192,16 @@ pub fn build(start: &State, forced: &[HistAction], menu: &LiveMenu) -> Result<Su
 
 impl Builder<'_> {
     fn push(&mut self, kind: Kind, river: bool, s: &State) -> u32 {
-        let [a, b] = self.g.seats;
-        self.g.nodes.push(Node { kind, river, contrib: [s.players[a].commit, s.players[b].commit], first: 0, n: 0 });
+        let seats = &self.g.seats;
+        let contrib = std::array::from_fn(|q| seats.get(q).map_or(0, |&i| s.players[i].commit));
+        let pots = match kind {
+            Kind::Fold(_) | Kind::Showdown => build_pots(&s.players)
+                .iter()
+                .map(|x| Pot { chips: x.amount, players: seats.iter().enumerate().map(|(q, i)| u8::from(x.eligible.contains(i)) << q).sum() })
+                .collect(),
+            _ => Vec::new(),
+        };
+        self.g.nodes.push(Node { kind, river, contrib, pots, first: 0, n: 0 });
         (self.g.nodes.len() - 1) as u32
     }
 
@@ -179,20 +219,26 @@ impl Builder<'_> {
     fn decision(&mut self, s: State, raises: u32, depth: Option<usize>, river: bool) -> u32 {
         let legal = s.legal().expect("a decision");
         let seat = s.to_act as usize;
-        let q = self.g.player_of(seat).expect("one of the two players acts");
+        let q = self.g.player_of(seat).expect("one of the players acts");
         let id = self.push(Kind::Decision(q as u8), river, &s);
-        let menu = if river { &self.river_menu } else { self.menu };
+        let menu = match river {
+            true => &self.river_menu,
+            false if in_hand(&s).len() > 2 => &self.multiway_menu,
+            false => self.menu,
+        };
+        // No raise if no one is left to answer it. (Two-player trees offer the
+        // all-in then too, as on the box: it comes to the same as a call.)
+        let answered = self.g.seats.len() == 2 || (0..SEATS).any(|i| i != seat && s.players[i].status == Status::Active);
 
         let mut opts: Vec<Action> = Vec::new();
         if legal.can_fold {
             opts.push(Action::new(ActionType::Fold));
         }
         opts.push(Action::new(if legal.can_check { ActionType::Check } else { ActionType::Call }));
-        if legal.can_raise {
+        if legal.can_raise && answered {
+            let pot_total = s.pot + s.players.iter().map(|p| p.bet).sum::<i32>();
+            let pac = pot_total + (s.current_bet - s.players[seat].bet);
             if raises < menu.max_raises {
-                let me = &s.players[seat];
-                let pot_total = s.pot + s.players.iter().map(|p| p.bet).sum::<i32>();
-                let pac = pot_total + (s.current_bet - me.bet);
                 let sizes = if raises == 0 { &menu.bets } else { &menu.raises };
                 let mut seen: Vec<i32> = Vec::new();
                 for &f in sizes {
@@ -204,7 +250,9 @@ impl Builder<'_> {
                     opts.push(Action::to(if legal.opening { ActionType::Bet } else { ActionType::Raise }, to));
                 }
             }
-            opts.push(Action::new(ActionType::AllIn));
+            if self.g.seats.len() == 2 || (legal.max_raise_to - s.current_bet) as f64 <= MULTIWAY_ALL_IN * pac as f64 {
+                opts.push(Action::new(ActionType::AllIn));
+            }
         }
         // Each option applied: how it records, and the state after it.
         let mut items: Vec<(Action, (ActionType, i32), State)> = opts
@@ -264,15 +312,15 @@ impl Builder<'_> {
         match s.phase {
             Phase::Betting => self.decision(s, raises, depth, river),
             Phase::StreetComplete => {
-                let [a, b] = self.g.seats;
-                let live: Vec<usize> = [a, b].iter().enumerate().filter(|(_, &i)| !matches!(s.players[i].status, Status::Folded | Status::Out)).map(|(q, _)| q).collect();
-                if live.len() == 1 {
-                    return self.push(Kind::Fold(live[0] as u8), river, &s);
+                let live = in_hand(&s);
+                if let [last] = live[..] {
+                    let q = self.g.player_of(last).expect("one of the players is left");
+                    return self.push(Kind::Fold(q as u8), river, &s);
                 }
                 if s.street == Street::River {
                     return self.push(Kind::Showdown, river, &s);
                 }
-                let allin = [a, b].iter().any(|&i| s.players[i].status == Status::AllIn);
+                let allin = live.iter().any(|&i| s.players[i].status == Status::AllIn);
                 if s.street == Street::Flop {
                     return self.push(if allin { Kind::Showdown } else { Kind::Chance }, false, &s);
                 }

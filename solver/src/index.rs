@@ -7,9 +7,13 @@
 //! Entries whose hole cards overlap the board are simply unused (about 20%
 //! more space than a gap-free scheme, in exchange for trivial indexing).
 
+use std::sync::OnceLock;
+
 use crate::cards::Card;
 
 pub const N_HOLES: usize = 1326;
+/// The same, for short.
+pub const H: usize = N_HOLES;
 
 /// C(n, k) for n <= 52, k <= 5.
 const BINOM: [[u32; 6]; 53] = {
@@ -91,6 +95,27 @@ pub fn hole_cards(h: u32) -> [Card; 2] {
         hi += 1;
     }
     [(h - binom(hi, 2)) as Card, hi as Card]
+}
+
+/// The two cards of every hand index.
+pub fn holes() -> &'static [[Card; 2]; H] {
+    static HOLES: OnceLock<[[Card; 2]; H]> = OnceLock::new();
+    HOLES.get_or_init(|| std::array::from_fn(|h| hole_cards(h as u32)))
+}
+
+/// Index of the hand `[a, b]`.
+#[inline]
+pub fn hand([a, b]: [Card; 2]) -> usize {
+    hole_index(a, b) as usize
+}
+
+/// Zero the weight of every hand holding one of `cards`.
+pub fn mask(w: &mut [f32], cards: &[Card]) {
+    for (x, hand) in w.iter_mut().zip(holes()) {
+        if hand.iter().any(|c| cards.contains(c)) {
+            *x = 0.0;
+        }
+    }
 }
 
 #[cfg(test)]

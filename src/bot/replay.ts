@@ -145,8 +145,7 @@ export function legalOf(s: EngineState): Legal {
   };
 }
 
-/** Players in the hand (active or all-in): exactly two, or null. */
-export function twoLeft(s: EngineState): [number, number] | null {
-  const live = s.players.flatMap((p, i) => (p.status === 'active' || p.status === 'allin' ? [i] : []));
-  return live.length === 2 ? [live[0], live[1]] : null;
+/** The seats still in the hand (active or all-in). */
+export function inHand(s: EngineState): number[] {
+  return s.players.flatMap((p, i) => (p.status === 'active' || p.status === 'allin' ? [i] : []));
 }

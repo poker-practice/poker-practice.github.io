@@ -4,7 +4,7 @@ import { applyAction, createTable, endHand, legalActions, startHand, type Action
 import { advance, AdvanceError, BAR_DELAY_MS, STREET_PAUSE_MS, type Bot, type Thinking } from './advance';
 
 // A bot that checks or calls, after `delay` ms (or fails on the n-th move).
-function fakeBot(opts: { delay?: number; live?: boolean; failAt?: number } = {}): Bot & { moves: number } {
+function fakeBot(opts: { delay?: number; failAt?: number } = {}): Bot & { moves: number } {
   const bot = {
     moves: 0,
     async bestMove(s: EngineState): Promise<Action> {
@@ -14,7 +14,6 @@ function fakeBot(opts: { delay?: number; live?: boolean; failAt?: number } = {})
       const legal = legalActions(s)!;
       return { type: legal.actions.includes('check') ? 'check' : 'call' };
     },
-    isLiveSolve: () => opts.live ?? false,
     warm: vi.fn(),
   };
   return bot;
@@ -80,7 +79,7 @@ describe('advance', () => {
     expect(r.thinks).toEqual([]);
   });
 
-  it('shows the bar after a delay for slow table moves, and at once for live solves', async () => {
+  it('shows the bar for moves that take a while', async () => {
     const slow = run(fakeBot({ delay: 400 }));
     await vi.advanceTimersByTimeAsync(BAR_DELAY_MS - 1);
     expect(slow.thinks).toEqual([]);
@@ -90,12 +89,6 @@ describe('advance', () => {
     await slow.done;
     // Each bar goes away when its move arrives.
     expect(slow.thinks.filter((t) => t === null).length).toBe(slow.thinks.filter((t) => t !== null).length);
-
-    const live = run(fakeBot({ delay: 400, live: true }));
-    await vi.advanceTimersByTimeAsync(0);
-    expect(live.thinks.length).toBe(1);
-    await vi.runAllTimersAsync();
-    await live.done;
   });
 
   it('reports a failed move with the state it stopped at', async () => {

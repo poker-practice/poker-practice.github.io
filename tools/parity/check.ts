@@ -2,12 +2,15 @@
 // (tools/parity/generate.ts) through the TypeScript engine reading an export
 // (tools/export), and live river spots through the WebAssembly solver.
 //
-//   npx tsx tools/parity/check.ts ~/poker-data/v1 [--url https://…/v1/]
+//   npx tsx tools/parity/check.ts ~/poker-data/v1 [--url https://…/v1/] [--part 1/4]
 //
 // Table decisions must match exactly (table, depth, the walk, the hand's
-// group, every option's real action and probability, the fallback); live
-// river solves within 1e-4 per option, with the same tree size and ranges.
-// With --url, pieces come through the Worker instead of local files.
+// group, every option's real action and probability, the fallback). Live
+// river solves must have the same tree, ranges and options. Their solver is
+// another than the box's, so the probabilities differ where several are as
+// good: they must be as close to the best play, and not far off on average.
+// With --url, pieces come through the Worker instead of local files. With
+// --part, only that part of the spots is checked (to run several at a time).
 import { readdirSync, readFileSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -25,6 +28,8 @@ const args = process.argv.slice(2);
 const dir = args[0];
 const urlAt = args.indexOf('--url');
 const url = urlAt >= 0 ? args[urlAt + 1] : null;
+const partAt = args.indexOf('--part');
+const [part, parts] = partAt >= 0 ? args[partAt + 1].split('/').map(Number) : [1, 1];
 
 const manifestName = readdirSync(dir).find((f) => f.startsWith('manifest.'))!;
 const manifest = JSON.parse(readFileSync(join(dir, manifestName), 'utf8')) as Manifest;
@@ -87,9 +92,14 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 let table = 0;
 let live = 0;
 let skipped = 0;
-let worstLive = 0;
+// How far the live probabilities are from the box's (the options' differences
+// add up to twice what moves from one to another), and what both solves leave
+// to gain (% of the pot).
+const moved: number[] = [];
+const gains = { box: 0, here: 0 };
 const t0 = Date.now();
 for (const [i, { request: r, debug: box }] of corpus.entries()) {
+  if (i % parts !== part - 1) continue;
   const v: View = {
     bot: r.bot,
     button: r.button,
@@ -109,8 +119,7 @@ for (const [i, { request: r, debug: box }] of corpus.entries()) {
         fail('live: not eligible here', where);
         continue;
       }
-      const rg = await liveRanges(v, s, seats, data);
-      const a = solver.river(v, rg);
+      const a = await solver.solve(v, await liveRanges(v, s, seats, data), async () => {});
       if (box.live_error) {
         if (!a.error) fail('live: the box failed to solve, the browser solved', `${where}: ${box.live_error}`);
         // Both fall back to the table: compared below.
@@ -127,10 +136,10 @@ for (const [i, { request: r, debug: box }] of corpus.entries()) {
         const mine = a.options.map((o) => actionLabel({ type: o.type, amount: o.amount }));
         const theirs = box.options.map((o) => o.action);
         if (!same(mine, theirs)) fail('live: options', `${where}: ${mine} vs ${theirs}`);
-        else {
-          for (const [k, o] of a.options.entries()) worstLive = Math.max(worstLive, Math.abs(o.prob - box.options[k].prob));
-          if (a.options.some((o, k) => Math.abs(o.prob - box.options[k].prob) > 1e-4)) fail('live: probabilities', where);
-        }
+        moved.push(a.options.reduce((t, o, k) => t + Math.abs(o.prob - box.options[k].prob) / 2, 0));
+        gains.box += L.exploitability_pct as number;
+        gains.here += a.exploitabilityPct!;
+        if (a.exploitabilityPct! > 1.5) fail('live: far from the best play', `${where}: ${a.exploitabilityPct}% of the pot to gain`);
         continue;
       }
     }
@@ -170,7 +179,14 @@ for (const [i, { request: r, debug: box }] of corpus.entries()) {
 }
 
 console.log(`${table} table decisions and ${live} live river solves checked; ${skipped} skipped (table not in this export)`);
-console.log(`largest live probability difference: ${worstLive.toExponential(2)}`);
+if (live > 0) {
+  const average = moved.reduce((a, b) => a + b, 0) / live;
+  const pct = (x: number) => `${(100 * x).toFixed(2)}%`;
+  console.log(`live moves played differently from the box's: ${pct(average)} (by hand: ${[0.5, 0.9, 1].map((q) => pct(moved.sort((a, b) => a - b)[Math.ceil(q * live) - 1])).join(', ')} at the middle, the 90th percentile and most)`);
+  console.log(`left to gain, in % of the pot: ${(gains.here / live).toFixed(4)} here, ${(gains.box / live).toFixed(4)} on the box`);
+  if (average > 0.05) fail('live: probabilities', `${pct(average)} of the moves`);
+  if (gains.here > 1.5 * gains.box) fail('live: further from the best play than the box', '');
+}
 if (problems.size === 0) console.log('ALL MATCH');
 for (const [k, p] of problems) console.log(`MISMATCH ${k}: ${p.n} (e.g. ${p.example})`);
 process.exit(problems.size ? 1 : 0);

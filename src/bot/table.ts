@@ -329,9 +329,9 @@ export async function tableDecide(v: View, s: EngineState, data: TableData, rand
  *  real action there, or, for an off-menu size, of the one it translates
  *  to. Where the real hand leaves a tree, the rest of its actions count as
  *  uninformative. Hands touching the board of an action's street get 0. */
-export async function tableRanges(v: View, upto: number, seats: [number, number], data: TableData): Promise<[Float32Array, Float32Array]> {
-  const r: [Float32Array, Float32Array] = [new Float32Array(HANDS).fill(1), new Float32Array(HANDS).fill(1)];
-  // The depth each of the two seats' actions was decided with.
+export async function tableRanges(v: View, upto: number, seats: readonly number[], data: TableData): Promise<Float32Array[]> {
+  const r = seats.map(() => new Float32Array(HANDS).fill(1));
+  // The depth each of the seats' actions was decided with.
   const which: (string | null)[] = new Array(upto).fill(null);
   let s = start(v);
   for (let i = 0; i < upto; i++) {

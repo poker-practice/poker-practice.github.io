@@ -4,15 +4,17 @@ use rand::{Rng, SeedableRng};
 
 use crate::cards::{parse, rank, Card};
 use crate::hand_eval::eval7;
-use crate::live::{eligible, Live, Request};
+use crate::index::{hand, holes, mask, H};
+use crate::live::{eligible, Answer, Live, Request};
 use crate::menu::LiveMenu;
 use crate::replay::{replay, HistAction, View};
+use crate::river_solver::RiverSolver;
 use crate::rules::{Action, ActionType, Phase, State, Status, Street, SEATS};
-use crate::showdown::{hand, holes, mask, H};
 use crate::solver::Solver;
-use crate::subgame::{self, Kind, Node, Subgame};
+use crate::subgame::{self, in_hand, Kind, Node, Pot, Subgame};
 use crate::turn_solver::TurnSolver;
 use crate::flop_net::Net;
+use crate::flop_solver::FLOP_ITERATIONS;
 
 fn card(s: &str) -> Card {
     parse(s).unwrap()
@@ -71,21 +73,72 @@ fn at_street(street: Street, seed: u64) -> State {
 /// The default spot with these stacks.
 fn with_stacks(street: Street, seed: u64, stacks: [i32; SEATS]) -> State {
     let s = scripted(street, seed, stacks, &DEAD_SCRIPT).unwrap();
-    assert_eq!(subgame::two_left(&s), Some([3, 4]));
+    assert_eq!(in_hand(&s), [3, 4]);
     s
 }
 
-/// Only checks and calls until the street: everyone stays in (no live solve
-/// possible), used to make a blinds-only heads-up-ish spot: everyone but SB
-/// and BB folds preflop (no dead money).
+/// The blinds alone, without dead money: everyone else folds preflop.
 fn blinds_only(street: Street, seed: u64) -> State {
     let s = scripted(street, seed, [400; SEATS], &[Do::Fold, Do::Fold, Do::Fold, Do::Fold]).unwrap();
-    assert_eq!(subgame::two_left(&s), Some([1, 2]));
+    assert_eq!(in_hand(&s), [1, 2]);
     s
+}
+
+/// UTG raises to 6 and the `players` - 1 seats from MP on that can (BB first)
+/// call; the others fold. Nothing but checks until the street.
+fn multiway(street: Street, seed: u64, stacks: [i32; SEATS], players: usize) -> State {
+    // MP, CO, BTN, SB, BB
+    let calls = |place: usize| if place == 4 || place < players - 2 { Do::Passive } else { Do::Fold };
+    let script: Vec<Do> = std::iter::once(Do::To(6)).chain((0..5).map(calls)).collect();
+    let s = scripted(street, seed, stacks, &script).unwrap();
+    assert_eq!(in_hand(&s).len(), players);
+    s
+}
+
+/// A hand with all kinds of stacks, played at random up to the street; None if
+/// it has no betting there. `folds`: how often a player gives up.
+fn random_hand(street: Street, seed: u64, rng: &mut SmallRng, folds: f64) -> Option<State> {
+    let stacks = std::array::from_fn(|_| if rng.gen_bool(0.3) { rng.gen_range(2..40) } else { rng.gen_range(40..800) });
+    let script: Vec<Do> = (0..14)
+        .map(|_| match rng.gen_bool(folds) {
+            true => Do::Fold,
+            false if rng.gen_bool(0.3) => Do::To(rng.gen_range(2..60)),
+            false => Do::Passive,
+        })
+        .collect();
+    scripted(street, seed, stacks, &script)
+}
+
+/// The first player's bet of `to`, as a real action before the decision.
+fn bet(s: &State, to: i32) -> Vec<HistAction> {
+    vec![HistAction { seat: s.to_act as usize, kind: ActionType::Bet, to }]
+}
+
+/// A bet of any size that is allowed.
+fn random_bet(s: &State, rng: &mut SmallRng) -> Vec<HistAction> {
+    let l = s.legal().unwrap();
+    let mut t = s.clone();
+    t.apply(Action::to(ActionType::Bet, rng.gen_range(l.min_raise_to..=l.max_raise_to)));
+    let a = t.actions.last().unwrap();
+    vec![HistAction { seat: a.seat, kind: a.kind, to: a.to }]
 }
 
 fn random_ranges(rng: &mut SmallRng) -> [Vec<f32>; 2] {
     ranges_without(rng, 0.4)
+}
+
+/// `hands` of these ranks for each of `players`, with random weights.
+fn few_hands(rng: &mut SmallRng, players: usize, hands: usize, ranks: &[&str], board: &[Card]) -> Vec<Vec<f32>> {
+    let mut of = hands_of(ranks);
+    mask(&mut of, board);
+    let of: Vec<usize> = (0..H).filter(|&h| of[h] > 0.0).collect();
+    (0..players)
+        .map(|_| {
+            let mut w = vec![0f32; H];
+            of.choose_multiple(rng, hands).for_each(|&h| w[h] = rng.gen_range(0.1..1.0));
+            w
+        })
+        .collect()
 }
 
 /// Every hand of these ranks ("KQ", "TT"), whatever its suits.
@@ -101,136 +154,80 @@ fn hands_of(ranks: &[&str]) -> Vec<f32> {
         .collect()
 }
 
-/// Random weights, this share of them 0.
-fn ranges_without(rng: &mut SmallRng, share: f64) -> [Vec<f32>; 2] {
-    let mut r = || (0..H).map(|_| if rng.gen_bool(share) { 0.0 } else { rng.gen::<f32>() }).collect::<Vec<f32>>();
-    [r(), r()]
+/// Random weights for each player, this share of them 0.
+fn ranges_without<const PLAYERS: usize>(rng: &mut SmallRng, share: f64) -> [Vec<f32>; PLAYERS] {
+    std::array::from_fn(|_| (0..H).map(|_| if rng.gen_bool(share) { 0.0 } else { rng.gen::<f32>() }).collect())
 }
 
-/// Bettor (player 0) with sets of kings and 6-5 air against a bluff-catcher
-/// (aces), one pot-size bet: the bettor bets every set and bluffs half as
-/// often as it value-bets; the catcher calls half the time.
+/// A toy river with 10 chips in from each of two players and `dead` from
+/// others. Player 0 has sets of kings (3 hands) or 6-5 air (16); it checks, and
+/// that's that, or bets 20. Player 1 has aces, and folds or calls. Returns how
+/// many of the air hands bet, and how often the aces call.
+fn one_bet_game(dead: i32) -> (f32, f32) {
+    let node = |kind, put_in: [i32; 2], pot: Option<(i32, u8)>, first, n| Node {
+        kind,
+        river: false,
+        contrib: std::array::from_fn(|q| put_in.get(q).copied().unwrap_or(0)),
+        pots: pot.map(|(chips, players)| Pot { chips: chips + dead, players }).into_iter().collect(),
+        first,
+        n,
+    };
+    let acts = [ActionType::Check, ActionType::Bet, ActionType::Fold, ActionType::Call];
+    let g = Subgame {
+        nodes: vec![
+            node(Kind::Decision(0), [10, 10], None, 0, 2),
+            node(Kind::Showdown, [10, 10], Some((20, 0b11)), 0, 0),
+            node(Kind::Decision(1), [30, 10], None, 2, 2),
+            node(Kind::Fold(0), [30, 10], Some((40, 0b01)), 0, 0),
+            node(Kind::Showdown, [30, 30], Some((60, 0b11)), 0, 0),
+        ],
+        kids: vec![1, 2, 3, 4],
+        acts: acts.map(Action::new).to_vec(),
+        recs: acts.map(|kind| (kind, 0)).to_vec(),
+        street: Street::River,
+        path: vec![0],
+        path_edges: vec![],
+        path_inserted: vec![],
+        pot: 20 + dead,
+        dead,
+        seats: vec![0, 1],
+    };
+    let board = ["Kh", "Qd", "7c", "4s", "2h"].map(card);
+    let in_range = |ranks| {
+        let mut w = hands_of(&[ranks]);
+        mask(&mut w, &board);
+        (0..H).filter(|&h| w[h] > 0.0).collect::<Vec<usize>>()
+    };
+    let (kings, air, aces) = (in_range("KK"), in_range("65"), in_range("AA"));
+    assert_eq!((kings.len(), air.len(), aces.len()), (3, 16, 6));
+    let mut sv = RiverSolver::new(g, &board, &[hands_of(&["KK", "65"]), hands_of(&["AA"])], vec![]);
+    sv.run(4000);
+    let (bet, call) = (sv.strategy(0), sv.strategy(2));
+    for &h in &kings {
+        assert!(bet[H + h] > 0.98, "sets bet {}", bet[H + h]);
+    }
+    let x = sv.exploitability().unwrap();
+    assert!(x.abs() < 0.1, "exploitability {x} chips");
+    (air.iter().map(|&h| bet[H + h]).sum(), aces.iter().map(|&h| call[H + h]).sum::<f32>() / 6.0)
+}
+
+/// A bet of the pot: the caller needs to win one time in three, so the bluffs
+/// are half as many as the 3 sets; a bluff has to work half the time.
 #[test]
 fn polarized_river_reaches_the_known_equilibrium() {
-    let node = |kind, contrib, first, n| Node { kind, river: false, contrib, first, n };
-    let g = Subgame {
-        nodes: vec![
-            node(Kind::Decision(0), [10, 10], 0, 2),
-            node(Kind::Showdown, [10, 10], 0, 0),
-            node(Kind::Decision(1), [30, 10], 2, 2),
-            node(Kind::Fold(0), [30, 10], 0, 0),
-            node(Kind::Showdown, [30, 30], 0, 0),
-        ],
-        kids: vec![1, 2, 3, 4],
-        acts: vec![Action::new(ActionType::Check); 4],
-        recs: vec![(ActionType::Check, 0); 4],
-        street: Street::River,
-        path: vec![0],
-        path_edges: vec![],
-        path_inserted: vec![],
-        pot: 20,
-        dead: 0,
-        seats: [0, 1],
-    };
-    let board = ["Kh", "Qd", "7c", "4s", "2h"].map(card);
-    let mut r0 = vec![0f32; H];
-    let mut r1 = vec![0f32; H];
-    let kings: Vec<usize> = [("Kd", "Kc"), ("Kd", "Ks"), ("Kc", "Ks")].iter().map(|(a, b)| hand([card(a), card(b)])).collect();
-    let mut air = Vec::new();
-    for s6 in ["c", "d", "h", "s"] {
-        for s5 in ["c", "d", "h", "s"] {
-            air.push(hand([card(&format!("6{s6}")), card(&format!("5{s5}"))]));
-        }
-    }
-    for &h in kings.iter().chain(&air) {
-        r0[h] = 1.0;
-    }
-    let aces = ["Ac", "Ad", "Ah", "As"];
-    for i in 0..4 {
-        for j in i + 1..4 {
-            r1[hand([card(aces[i]), card(aces[j])])] = 1.0;
-        }
-    }
-    let mut sv = Solver::new(&g, &board, [r0, r1.clone()], vec![]);
-    sv.run(4000);
-    let bet = sv.strategy(0);
-    let call = sv.strategy(2);
-    for &h in &kings {
-        assert!(bet[H + h] > 0.98, "sets bet {}", bet[H + h]);
-    }
-    let bluffs: f32 = air.iter().map(|&h| bet[H + h]).sum();
+    let (bluffs, calls) = one_bet_game(0);
     assert!((bluffs - 1.5).abs() < 0.15, "bluff combos {bluffs} (want 1.5)");
-    let calls: Vec<f32> = (0..H).filter(|&h| r1[h] > 0.0).map(|h| call[H + h]).collect();
-    let mean = calls.iter().sum::<f32>() / calls.len() as f32;
-    assert!((mean - 0.5).abs() < 0.05, "call frequency {mean} (want 0.5)");
-    let x = sv.exploitability();
-    assert!(x < 0.1, "exploitability {x} chips");
+    assert!((calls - 0.5).abs() < 0.05, "call frequency {calls} (want 0.5)");
 }
 
-/// Dead money changes the prices: the same toy with 20 chips dead (pot 40,
-/// a 20-chip bet) has the catcher call 2/3 of the time (a bluff risks 20 to
-/// win 40) and the bettor bluff a third as often as it value-bets (a call
-/// risks 20 to win 60).
+/// 20 more chips in the pot, a bet of half of it: the caller needs to win one
+/// time in four (bluffs a third as many as the sets), and a bluff has to work
+/// one time in three.
 #[test]
 fn dead_money_changes_the_equilibrium_as_it_should() {
-    let node = |kind, contrib, first, n| Node { kind, river: false, contrib, first, n };
-    let g = Subgame {
-        nodes: vec![
-            node(Kind::Decision(0), [10, 10], 0, 2),
-            node(Kind::Showdown, [10, 10], 0, 0),
-            node(Kind::Decision(1), [30, 10], 2, 2),
-            node(Kind::Fold(0), [30, 10], 0, 0),
-            node(Kind::Showdown, [30, 30], 0, 0),
-        ],
-        kids: vec![1, 2, 3, 4],
-        acts: vec![Action::new(ActionType::Check); 4],
-        recs: vec![(ActionType::Check, 0); 4],
-        street: Street::River,
-        path: vec![0],
-        path_edges: vec![],
-        path_inserted: vec![],
-        pot: 40,
-        dead: 20,
-        seats: [0, 1],
-    };
-    let board = ["Kh", "Qd", "7c", "4s", "2h"].map(card);
-    let mut r0 = vec![0f32; H];
-    let mut r1 = vec![0f32; H];
-    let kings: Vec<usize> = [("Kd", "Kc"), ("Kd", "Ks"), ("Kc", "Ks")].iter().map(|(a, b)| hand([card(a), card(b)])).collect();
-    let mut air = Vec::new();
-    for s6 in ["c", "d", "h", "s"] {
-        for s5 in ["c", "d", "h", "s"] {
-            air.push(hand([card(&format!("6{s6}")), card(&format!("5{s5}"))]));
-        }
-    }
-    for &h in kings.iter().chain(&air) {
-        r0[h] = 1.0;
-    }
-    let aces = ["Ac", "Ad", "Ah", "As"];
-    for i in 0..4 {
-        for j in i + 1..4 {
-            r1[hand([card(aces[i]), card(aces[j])])] = 1.0;
-        }
-    }
-    let mut sv = Solver::new(&g, &board, [r0, r1.clone()], vec![]);
-    sv.run(4000);
-    let bet = sv.strategy(0);
-    let call = sv.strategy(2);
-    for &h in &kings {
-        assert!(bet[H + h] > 0.98, "sets bet {}", bet[H + h]);
-    }
-    let bluffs: f32 = air.iter().map(|&h| bet[H + h]).sum();
-    // The catcher calls 20 to win 60 (needs 25%): bluffs are a quarter of
-    // the bets, a third of the 3 value combos.
+    let (bluffs, calls) = one_bet_game(20);
     assert!((bluffs - 1.0).abs() < 0.12, "bluff combos {bluffs} (want 1)");
-    let calls: Vec<f32> = (0..H).filter(|&h| r1[h] > 0.0).map(|h| call[H + h]).collect();
-    let mean = calls.iter().sum::<f32>() / calls.len() as f32;
-    // The bluffs must be indifferent: fold equity 40 vs a 20 bet → call 2/3.
-    assert!((mean - 2.0 / 3.0).abs() < 0.05, "call frequency {mean} (want 2/3)");
-    // Measured on a constant-sum game (each pair's payoffs add up to the
-    // dead money), exploitability still goes to 0.
-    let x = sv.exploitability();
-    assert!(x.abs() < 0.1, "exploitability {x} chips");
+    assert!((calls - 2.0 / 3.0).abs() < 0.05, "call frequency {calls} (want 2/3)");
 }
 
 #[test]
@@ -240,34 +237,72 @@ fn subgames_see_the_dead_money() {
     assert_eq!(g.seats, [3, 4]);
     assert_eq!(g.dead, 7, "SB's blind and BB's preflop call");
     assert_eq!(g.pot, 39);
-    assert_eq!(g.nodes[0].contrib, [16, 16]);
-    // Three players in the hand: no subgame.
-    let three = scripted(Street::River, 1, [400; SEATS], &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive]).unwrap();
-    assert!(subgame::build(&three, &[], &LiveMenu::river()).is_err());
+    assert_eq!(g.nodes[0].contrib, [16, 16, 0, 0, 0, 0]);
+}
+
+/// Rivers have up to six players, turns two.
+#[test]
+fn subgames_have_everyone_who_is_in() {
+    for players in 2..=SEATS {
+        let g = subgame::build(&multiway(Street::River, 1, [50; SEATS], players), &[], &LiveMenu::river()).unwrap();
+        // UTG and BB, and who called in between.
+        let callers = [4, 5, 0, 1];
+        let mut seats: Vec<usize> = [2, 3].into_iter().chain(callers[..players - 2].iter().copied()).collect();
+        seats.sort();
+        assert_eq!(g.seats, seats);
+        assert_eq!(g.pot, 6 * players as i32 + g.dead);
+        // Everyone may check, bet half the pot or go all-in.
+        assert_eq!(g.records(&g.nodes[0]).iter().filter(|r| r.0 == ActionType::Bet).count(), if players == 2 { 6 } else { 2 });
+        let turn = subgame::build(&multiway(Street::Turn, 1, [50; SEATS], players), &[], &LiveMenu::turn());
+        assert_eq!(turn.is_ok(), players == 2);
+    }
+}
+
+/// What a player could still gain, in % of the pot.
+fn gain(sv: &mut impl Solver) -> f64 {
+    let pot = sv.tree().pot;
+    sv.exploitability().unwrap() / pot as f64 * 100.0
+}
+
+/// A river solve gets close to equilibrium, and the same inputs give the same
+/// strategies. `share` of the hands are in nobody's range.
+fn check_river_converges(s: &State, share: f64) {
+    let ranges: [Vec<f32>; SEATS] = ranges_without(&mut SmallRng::seed_from_u64(9), share);
+    let players = in_hand(s).len();
+    let solver = || RiverSolver::new(subgame::build(s, &[], &LiveMenu::river()).unwrap(), s.community[..].try_into().unwrap(), &ranges[..players], vec![]);
+    let (mut a, mut b) = (solver(), solver());
+    a.run(50);
+    let early = gain(&mut a);
+    a.run(350);
+    let late = gain(&mut a);
+    eprintln!("{players} players, {} decisions: {early:.2}% of the pot after 50 iterations, {late:.2}% after 400", a.g.decisions());
+    assert!(late > -1e-3 && late < early / 4.0 && late < 1.0, "{early}% -> {late}%");
+    b.run(400);
+    b.finish();
+    for node in (0..a.g.nodes.len() as u32).filter(|&i| matches!(a.g.nodes[i as usize].kind, Kind::Decision(_))) {
+        assert_eq!(a.strategy(node), b.strategy(node), "same inputs, same strategy");
+    }
 }
 
 #[test]
-fn river_solves_converge_and_are_deterministic() {
-    let mut rng = SmallRng::seed_from_u64(9);
-    for seed in 0..3 {
-        let s = if seed == 0 { blinds_only(Street::River, seed) } else { at_street(Street::River, seed) };
-        let g = subgame::build(&s, &[], &LiveMenu::river()).unwrap();
-        assert!(g.decisions() > 10);
-        let ranges = random_ranges(&mut rng);
-        let mut a = Solver::new(&g, &s.community, ranges.clone(), vec![]);
-        a.run(50);
-        let early = a.exploitability();
-        a.run(550);
-        let late = a.exploitability();
-        let pct = late / g.pot as f64 * 100.0;
-        assert!(late < early, "{early} -> {late}");
-        eprintln!("river seed {seed}: pot {} dead {} nodes {}: {:.2}% -> {pct:.2}% of the pot", g.pot, g.dead, g.decisions(), early / g.pot as f64 * 100.0);
-        // The limped 4-chip pot with 200bb behind is the harshest: 0.42%.
-        assert!(pct < 1.0, "seed {seed}: exploitability {pct}% of the pot after 600 iterations");
-        let mut b = Solver::new(&g, &s.community, ranges, vec![]);
-        b.run(600);
-        assert_eq!(a.strategy(0), b.strategy(0), "same inputs, same strategy");
+fn two_player_rivers_converge_and_are_deterministic() {
+    // (The limped 4-chip pot with 200bb behind is the harshest.)
+    for s in [blinds_only(Street::River, 0), at_street(Street::River, 1), at_street(Street::River, 2)] {
+        check_river_converges(&s, 0.4);
     }
+}
+
+#[test]
+fn three_player_rivers_converge_and_are_deterministic() {
+    check_river_converges(&multiway(Street::River, 3, [200; SEATS], 3), 0.8);
+    check_river_converges(&multiway(Street::River, 4, [200, 200, 90, 200, 45, 200], 3), 0.8);
+}
+
+#[test]
+fn bigger_rivers_converge_and_are_deterministic() {
+    check_river_converges(&multiway(Street::River, 5, [80; SEATS], 4), 0.95);
+    check_river_converges(&multiway(Street::River, 6, [40, 60, 30, 25, 50, 40], 5), 0.97);
+    check_river_converges(&multiway(Street::River, 7, [16, 12, 18, 15, 14, 13], 6), 0.97);
 }
 
 /// Pot 32 (6 of it dead) and 187 behind, with K-5-5-A on the board. The first
@@ -302,14 +337,31 @@ fn bets_the_opponent_gives_up_are_still_answered_well() {
     let (s, board, ranges) = full_houses(Street::River);
     let g = subgame::build(&s, &[], &LiveMenu::river()).unwrap();
     assert_eq!((g.pot, g.dead), (32, 6));
-    let mut sv = Solver::new(&g, &board, ranges, vec![]);
+    let mut sv = RiverSolver::new(g, &board[..].try_into().unwrap(), &ranges, vec![]);
     sv.run(400);
-    let folded = aces_full_folded(&g, |i| sv.strategy(i));
+    let folded = aces_full_folded(&sv.g, |i| sv.strategy(i));
     eprintln!("river: aces full fold {folded:?}");
     assert!(folded.len() >= 5 && folded.iter().all(|x| x.1 < 1e-3), "aces full fold: {folded:?}");
-    let pct = sv.exploitability() / g.pot as f64 * 100.0;
+    let pct = gain(&mut sv);
     eprintln!("river: {pct:.3}% of the pot");
     assert!(pct < 0.1, "{pct}% of the pot");
+}
+
+/// The same with a third player, who has full houses too. Here no hand ever
+/// has a reason to go all-in, and only the slips teach the others to call.
+#[test]
+fn bets_given_up_are_still_answered_well_by_three() {
+    let (_, board, [weak, strong]) = full_houses(Street::River);
+    let s = multiway(Street::River, 1, [180; SEATS], 3);
+    let g = subgame::build(&s, &[], &LiveMenu::river()).unwrap();
+    let mut sv = RiverSolver::new(g, &board[..].try_into().unwrap(), &[weak, strong.clone(), strong], vec![]);
+    sv.run(200);
+    let folded = aces_full_folded(&sv.g, |i| sv.strategy(i));
+    eprintln!("three players: aces full fold {folded:?}");
+    assert!(folded.len() == 2 && folded.iter().all(|x| x.1 < 1e-3), "aces full fold: {folded:?}");
+    let pct = gain(&mut sv);
+    eprintln!("three players: {pct:.3}% of the pot");
+    assert!(pct < 0.3, "{pct}% of the pot");
 }
 
 /// The same on the turn.
@@ -322,8 +374,29 @@ fn turn_bets_the_opponent_gives_up_are_still_answered_well() {
     let folded = aces_full_folded(&sv.g, |i| sv.strategy(i));
     eprintln!("turn: aces full fold {folded:?}");
     assert!(folded.len() >= 3 && folded.iter().all(|x| x.1 < 1e-3), "aces full fold: {folded:?}");
-    let pct = sv.exploitability() / sv.g.pot as f64 * 100.0;
+    let pct = gain(&mut sv);
     eprintln!("turn: {pct:.3}% of the pot");
+    assert!(pct < 0.1, "{pct}% of the pot");
+}
+
+/// The same when the first player has threes and the other one all kinds of
+/// high cards. Here no hand ever has a reason to go all-in, and only the slips
+/// teach the other player to call.
+#[test]
+fn turn_bets_that_no_hand_ever_makes_are_answered_well() {
+    let (_, board, _) = full_houses(Street::Turn);
+    let s = multiway(Street::Turn, 1, [200; SEATS], 2);
+    let g = subgame::build(&s, &[], &LiveMenu::turn()).unwrap();
+    let pairs = ["AA", "KK", "QQ", "JJ", "TT", "99", "88"];
+    let others = ["AK", "AQ", "AJ", "AT", "A9", "A8", "KQ", "KJ", "KT", "K9", "QJ", "QT", "JT"];
+    let ranges = [hands_of(&["33"]), hands_of(&[&pairs[..], &others].concat())];
+    let mut sv = TurnSolver::new(g, &board[..].try_into().unwrap(), &ranges, vec![], true);
+    sv.run(150);
+    let folded = aces_full_folded(&sv.g, |i| sv.strategy(i));
+    eprintln!("threes on the turn: aces full fold {folded:?}");
+    assert!(folded.len() == 4 && folded.iter().all(|x| x.1 < 1e-3), "aces full fold: {folded:?}");
+    let pct = gain(&mut sv);
+    eprintln!("threes on the turn: {pct:.3}% of the pot");
     assert!(pct < 0.1, "{pct}% of the pot");
 }
 
@@ -352,138 +425,209 @@ fn real_off_menu_actions_are_inserted() {
     assert!(!g2.path_inserted[0]);
 }
 
+/// With three or more players, all-in is offered for up to ten times the pot.
+/// When someone does it for more, it's in the tree, and the bots answer it.
+#[test]
+fn multiway_rivers_leave_out_giant_all_ins() {
+    let stack = 400;
+    for players in 2..=4 {
+        let s = multiway(Street::River, 1, [stack; SEATS], players);
+        let g = subgame::build(&s, &[], &LiveMenu::river()).unwrap();
+        let (mut offered, mut left_out) = (0, 0);
+        for nd in &g.nodes {
+            let Kind::Decision(q) = nd.kind else { continue };
+            let most = *nd.contrib.iter().max().unwrap();
+            if most == stack {
+                continue; // someone is all-in: no one has more
+            }
+            let after_call = g.dead + nd.contrib.iter().sum::<i32>() + most - nd.contrib[q as usize];
+            let all_in = g.children(nd).iter().any(|&c| g.nodes[c as usize].contrib[q as usize] == stack);
+            assert_eq!(all_in, players == 2 || stack - most <= 10 * after_call, "{players} players, {nd:?}");
+            *if all_in { &mut offered } else { &mut left_out } += 1;
+        }
+        assert!(offered > 0 && (left_out > 0) == (players > 2), "{players} players: {offered} offered, {left_out} left out");
+    }
 
-
-/// What player `p` wins at a terminal holding `mine` against `theirs` on a
-/// complete board: pot-share accounting (the main pot is twice the smaller
-/// contribution plus the dead money; a bigger contribution's excess comes
-/// back), independent of the solver's formula.
-fn settle(c: [i32; 2], dead: i32, p: usize, result: std::cmp::Ordering) -> f64 {
-    let m = c[0].min(c[1]);
-    let main = (2 * m + dead) as f64;
-    let back = (c[p] - m) as f64;
-    let share = match result {
-        std::cmp::Ordering::Greater => main,
-        std::cmp::Ordering::Equal => main / 2.0,
-        std::cmp::Ordering::Less => 0.0,
-    };
-    share + back - c[p] as f64
+    let (human, mut s) = (2, multiway(Street::River, 1, [stack; SEATS], 3));
+    assert_eq!(s.to_act as usize, human);
+    s.apply(Action::new(ActionType::AllIn));
+    let bot = s.to_act as usize;
+    let a = solve(&mut Live::default(), &request_without(&s, bot, human, 1, 0.9)).unwrap();
+    assert_eq!(a.options, [Action::new(ActionType::Fold), Action::new(ActionType::Call)]);
 }
 
-/// The settlement formula agrees with the rules engine's own payouts: play
-/// the default dead-money spot to a showdown and to a fold, every board and
-/// hand settled by `State::advance_street` (odd chips aside).
+
+/// What a player gets of the pots at the end of a hand. `chips`: what every
+/// seat has put in; `hands`: how strong those still in are.
+fn winnings(chips: &[i32; SEATS], hands: &[Option<u32>; SEATS], seat: usize) -> f64 {
+    let (mut won, mut below) = (0.0, 0);
+    // In layers: those who put in this much play for it.
+    while let Some(level) = chips.iter().copied().filter(|&c| c > below).min() {
+        let layer: i32 = chips.iter().map(|&c| c.min(level) - c.min(below)).sum();
+        let playing = || (0..SEATS).filter(|&i| chips[i] >= level).filter_map(|i| hands[i]);
+        let best = playing().max();
+        if chips[seat] >= level && hands[seat].is_some() && hands[seat] == best {
+            won += layer as f64 / playing().filter(|&x| Some(x) == best).count() as f64;
+        }
+        below = level;
+    }
+    won
+}
+
+fn strength(hole: [Card; 2], board: &[Card]) -> u32 {
+    eval7(&[hole[0], hole[1], board[0], board[1], board[2], board[3], board[4]])
+}
+
+/// `winnings` agrees with the rules engine's own payouts (odd chips aside): of
+/// hands with all kinds of stacks, played at random.
 #[test]
 fn settlement_matches_the_rules_engine() {
-    for seed in 0..40 {
-        let s = at_street(Street::River, seed);
-        let start: Vec<i32> = s.players.iter().map(|p| p.stack + p.commit).collect();
-        let [a, b] = subgame::two_left(&s).unwrap();
-        let dead = s.players.iter().map(|p| p.commit).sum::<i32>() - s.players[a].commit - s.players[b].commit;
-        // Check-check showdown.
-        let mut t = s.clone();
-        while t.phase == Phase::Betting {
-            t.apply(Action::new(ActionType::Check));
+    let mut rng = SmallRng::seed_from_u64(1);
+    let mut settled = [0; SEATS + 1];
+    for seed in 0..6000 {
+        let folds = [0.05, 0.4][seed as usize % 2];
+        let Some(mut s) = random_hand(Street::River, seed, &mut rng, folds) else { continue };
+        while s.phase == Phase::Betting {
+            let l = s.legal().unwrap();
+            s.apply(match rng.gen_range(0..6) {
+                0 if l.can_fold => Action::new(ActionType::Fold),
+                1 if l.can_raise => Action::new(ActionType::AllIn),
+                2 if l.can_raise => Action::to(if l.opening { ActionType::Bet } else { ActionType::Raise }, l.min_raise_to),
+                _ => Action::new(if l.can_check { ActionType::Check } else { ActionType::Call }),
+            });
         }
-        let strength = |seat: usize| {
-            let mut c = t.players[seat].hole.clone();
-            c.extend_from_slice(&t.community);
-            eval7(&c)
-        };
-        let (sa, sb) = (strength(a), strength(b));
-        let c = [t.players[a].commit, t.players[b].commit];
-        t.advance_street();
-        for (q, seat) in [a, b].into_iter().enumerate() {
-            let real = (t.players[seat].stack - start[seat]) as f64;
-            let ord = if q == 0 { sa.cmp(&sb) } else { sb.cmp(&sa) };
-            let want = settle(c, dead, q, ord);
-            assert!((real - want).abs() <= 0.5, "seed {seed} seat {seat}: rules {real}, formula {want}");
+        let live = in_hand(&s);
+        let chips = std::array::from_fn(|i| s.players[i].commit);
+        let hands = std::array::from_fn(|i| live.contains(&i).then(|| strength([s.players[i].hole[0], s.players[i].hole[1]], &s.community)));
+        let pots = s.build_pots().len();
+        let mut paid = s.clone();
+        paid.advance_street();
+        for i in 0..SEATS {
+            let (real, want) = ((paid.players[i].stack - s.players[i].stack) as f64, winnings(&chips, &hands, i));
+            assert!((real - want).abs() < pots as f64, "hand {seed} seat {i}: rules {real}, layers {want}");
         }
-        // A bet and a fold.
-        let mut t = s.clone();
-        let l = t.legal().unwrap();
-        t.apply(Action::to(ActionType::Bet, l.min_raise_to));
-        t.apply(Action::new(ActionType::Fold));
-        let (bettor, folder) = if t.players[a].status == Status::Folded { (b, a) } else { (a, b) };
-        t.advance_street();
-        assert_eq!((t.players[bettor].stack - start[bettor]) as i32, s.players[folder].commit + dead);
+        settled[live.len()] += 1;
+    }
+    eprintln!("hands settled by the players left: {settled:?}");
+    assert!(settled[1..].iter().all(|&n| n >= 20), "{settled:?}");
+}
+
+/// Hands (`holes` order) and their weights.
+type Range = Vec<(usize, f64)>;
+
+fn range(w: &[f32]) -> Range {
+    w.iter().enumerate().filter(|x| *x.1 > 0.0).map(|(h, &x)| (h, x as f64)).collect()
+}
+
+fn disjoint(x: [Card; 2], y: [Card; 2]) -> bool {
+    !x.iter().any(|c| y.contains(c))
+}
+
+/// A walk of a solve's tree that shares nothing with the solvers: every action
+/// goes through the rules port, every river card is dealt from the deck, and
+/// every combination of hands is settled by `winnings` and `eval7`.
+struct Plain<'a> {
+    g: &'a Subgame,
+    /// Each decision's strategy (options × 1,326), or nothing: all options
+    /// equally often.
+    strategies: &'a [Vec<f32>],
+    /// The player whose hand is valued, and the hand.
+    p: usize,
+    hole: [Card; 2],
+    /// It best-responds to the others, or plays its strategy too.
+    best: bool,
+    /// The chips it has put in that don't count against it any more.
+    sunk: i32,
+    /// Each hand's strength by the river card (`strengths`).
+    strengths: &'a [Vec<u32>],
+}
+
+impl Plain<'_> {
+    /// What the hand wins from `node` (state `s`) on, times the weight of the
+    /// others' hands that it meets (`others`: everyone's range, as it gets
+    /// here).
+    fn value(&self, s: &State, node: u32, others: &[Range]) -> f64 {
+        let g = self.g;
+        let nd = &g.nodes[node as usize];
+        match nd.kind {
+            Kind::Decision(q) => {
+                let q = q as usize;
+                assert_eq!((s.phase, s.to_act), (Phase::Betting, g.seats[q] as i32), "the tree's seat to act");
+                let played = |a: usize, h: usize| self.strategies.get(node as usize).map_or(1.0 / nd.n as f64, |st| st[a * H + h] as f64);
+                let options = g.actions(nd).iter().zip(g.children(nd)).enumerate().map(|(a, (&action, &kid))| {
+                    let mut t = s.clone();
+                    t.apply(action);
+                    if q == self.p {
+                        return (played(a, hand(self.hole)), self.value(&t, kid, others));
+                    }
+                    let mut others = others.to_vec();
+                    others[q].iter_mut().for_each(|(h, w)| *w *= played(a, *h));
+                    (1.0, self.value(&t, kid, &others))
+                });
+                if q == self.p && self.best {
+                    options.map(|x| x.1).fold(f64::MIN, f64::max)
+                } else {
+                    options.map(|(x, v)| x * v).sum()
+                }
+            }
+            Kind::Chance => {
+                assert_eq!(s.phase, Phase::StreetComplete);
+                let cards = (0..52u8).filter(|c| !s.community.contains(c) && !self.hole.contains(c));
+                let total: f64 = cards
+                    .map(|c| {
+                        let others: Vec<Range> = others.iter().map(|r| r.iter().copied().filter(|x| !holes()[x.0].contains(&c)).collect()).collect();
+                        let mut t = s.clone();
+                        t.deck.retain(|&x| x != c);
+                        t.deck.push(c);
+                        t.advance_street();
+                        assert_eq!(t.community.last(), Some(&c));
+                        self.value(&t, g.children(nd)[0], &others)
+                    })
+                    .sum();
+                // Each pair of hands meets the 44 cards outside both and the board.
+                total / 44.0
+            }
+            Kind::Fold(_) | Kind::Showdown => {
+                let live = in_hand(s);
+                match nd.kind {
+                    Kind::Fold(w) => assert_eq!(live, [g.seats[w as usize]]),
+                    _ => assert_eq!(s.community.len(), 5),
+                }
+                let chips = std::array::from_fn(|i| s.players[i].commit);
+                let others: Vec<(usize, &Range)> = (0..g.seats.len()).filter(|&q| q != self.p).map(|q| (g.seats[q], &others[q])).collect();
+                // What it wins when the others' hands are worse than its own
+                // (0), as good (1) or better (2): a digit each.
+                let worth: Vec<f64> = (0..3usize.pow(others.len() as u32))
+                    .map(|mut results| {
+                        let mut hands = [None; SEATS];
+                        hands[g.seats[self.p]] = live.contains(&g.seats[self.p]).then_some(1);
+                        for &(seat, _) in others.iter().rev() {
+                            hands[seat] = live.contains(&seat).then_some(results as u32 % 3);
+                            results /= 3;
+                        }
+                        winnings(&chips, &hands, g.seats[self.p]) - (chips[g.seats[self.p]] - self.sunk) as f64
+                    })
+                    .collect();
+                let strengths = s.community.get(4).map(|&c| &self.strengths[c as usize][..]);
+                let mine = strengths.map_or(0, |x| x[hand(self.hole)]);
+                let met: Vec<Vec<(usize, f64)>> = others
+                    .iter()
+                    .map(|(_, r)| {
+                        let result = |h: usize| strengths.map_or(0, |x| x[h].cmp(&mine) as i8 + 1) as usize;
+                        r.iter().filter(|x| disjoint(holes()[x.0], self.hole)).map(|&(h, w)| (result(h), w)).collect()
+                    })
+                    .collect();
+                every_deal(&met, &worth, 0)
+            }
+        }
     }
 }
 
-/// What `p` holding `h` wins at `node` (state `s`), best-responding to an
-/// opponent who plays uniformly at random with reach `ro` (per hand,
-/// `holes()` order): every action through the rules port, every river card
-/// dealt from the deck, every hand settled by pot-share accounting
-/// (`settle`) and `eval7`. `strength[c][h']` is hand `h'`'s strength with
-/// river card `c`.
-fn brute_br(g: &Subgame, s: &State, node: u32, p: usize, h: [Card; 2], ro: &[f64], strength: &[Vec<u32>]) -> f64 {
-    let nd = &g.nodes[node as usize];
-    let kids = g.children(nd);
-    let disjoint = |x: [Card; 2]| x[0] != h[0] && x[0] != h[1] && x[1] != h[0] && x[1] != h[1];
-    let [sa, sb] = g.seats;
-    let commits = |s: &State| [s.players[sa].commit, s.players[sb].commit];
-    let dead = s.players.iter().map(|q| q.commit).sum::<i32>() - s.players[sa].commit - s.players[sb].commit;
-    match nd.kind {
-        Kind::Decision(q) => {
-            assert_eq!((s.phase, s.to_act), (Phase::Betting, g.seats[q as usize] as i32), "the tree's seat to act");
-            let vals: Vec<f64> = g
-                .actions(nd)
-                .iter()
-                .zip(kids)
-                .map(|(&a, &k)| {
-                    let mut t = s.clone();
-                    t.apply(a);
-                    brute_br(g, &t, k, p, h, ro, strength)
-                })
-                .collect();
-            if q as usize == p {
-                vals.iter().copied().fold(f64::MIN, f64::max)
-            } else {
-                vals.iter().sum::<f64>() / vals.len() as f64
-            }
-        }
-        Kind::Chance => {
-            assert_eq!(s.phase, Phase::StreetComplete);
-            let mut total = 0.0;
-            for c in 0..52u8 {
-                if s.community.contains(&c) || h.contains(&c) {
-                    continue;
-                }
-                let ro2: Vec<f64> = holes().iter().zip(ro).map(|(&[a, b], &x)| if a == c || b == c { 0.0 } else { x }).collect();
-                let mut t = s.clone();
-                t.deck.retain(|&x| x != c);
-                t.deck.push(c);
-                t.advance_street();
-                assert_eq!(t.community.last(), Some(&c));
-                total += brute_br(g, &t, kids[0], p, h, &ro2, strength);
-            }
-            // Each pair of hands meets the 44 cards outside both and the board.
-            total / 44.0
-        }
-        Kind::Fold(w) => {
-            let folded = [sa, sb].iter().position(|&i| s.players[i].status == Status::Folded).expect("someone folded");
-            assert_eq!(1 - folded, w as usize);
-            let c = commits(s);
-            let v = settle(c, dead, p, if w as usize == p { std::cmp::Ordering::Greater } else { std::cmp::Ordering::Less });
-            let reach: f64 = holes().iter().zip(ro).filter(|(&x, _)| disjoint(x)).map(|(_, &r)| r).sum();
-            v * reach
-        }
-        Kind::Showdown => {
-            assert_eq!(s.community.len(), 5);
-            let c = s.community[4] as usize;
-            let mut cards = h.to_vec();
-            cards.extend_from_slice(&s.community);
-            let mine = eval7(&cards);
-            let cs = commits(s);
-            let mut v = 0.0;
-            for (k, (&x, &r)) in holes().iter().zip(ro).enumerate() {
-                if r != 0.0 && disjoint(x) {
-                    v += r * settle(cs, dead, p, mine.cmp(&strength[c][k]));
-                }
-            }
-            v
-        }
-    }
+/// The sum over every combination of the players' hands (each given as its
+/// result and its weight) of their weights' product × what it's `worth`.
+fn every_deal(met: &[Vec<(usize, f64)>], worth: &[f64], results: usize) -> f64 {
+    let Some((first, rest)) = met.split_first() else { return worth[results] };
+    first.iter().map(|&(x, w)| w * every_deal(rest, worth, results * 3 + x)).sum()
 }
 
 /// Each hand's strength on `s`'s board with every river card (on the river,
@@ -495,53 +639,116 @@ fn strengths(s: &State) -> Vec<Vec<u32>> {
             if turn.contains(&c) || river.iter().any(|&r| r != c) {
                 return Vec::new();
             }
-            let strength = |&[a, b]: &[Card; 2]| {
-                if a == c || b == c || turn.contains(&a) || turn.contains(&b) {
-                    0
-                } else {
-                    eval7(&[a, b, turn[0], turn[1], turn[2], turn[3], c])
-                }
-            };
-            holes().iter().map(strength).collect()
+            let board = [turn[0], turn[1], turn[2], turn[3], c];
+            holes().iter().map(|&x| if disjoint(x, [c, c]) && !x.iter().any(|y| turn.contains(y)) { strength(x, &board) } else { 0 }).collect()
         })
         .collect()
 }
 
-/// The solver's game is the real game: `best`'s values (a player's best
-/// response to an untrained solve, whose average strategy is uniformly
-/// random) against an independent walk of the same tree that plays every
-/// action through the rules port, deals every river card and settles every
-/// hand by pot-share accounting with the dead money (`brute_br`). Covers the
-/// tree, fold and showdown payoffs, all-ins, and card removal between the
+/// What `hands` of player `p` win with their best response to the others (or
+/// with their own strategy): `Plain`'s values. `sunk`: the chips put in
+/// before the street don't count.
+fn plain_values(s: &State, g: &Subgame, strategies: &[Vec<f32>], ranges: &[Vec<f32>], p: usize, hands: &[usize], best: bool, sunk: bool) -> Vec<f64> {
+    let strengths = strengths(s);
+    let others: Vec<Range> = ranges.iter().map(|r| range(r)).collect();
+    let sunk = if sunk { s.players[g.seats[p]].commit } else { 0 };
+    std::thread::scope(|t| {
+        let (strengths, others) = (&strengths, &others);
+        let walks: Vec<_> = hands.iter().map(|&h| t.spawn(move || Plain { g, strategies, p, hole: holes()[h], best, sunk, strengths }.value(s, 0, others))).collect();
+        walks.into_iter().map(|w| w.join().unwrap()).collect()
+    })
+}
+
+/// The solver's game is the real game: a player's best responses as the
+/// solver has them (`best`) against `Plain`'s. Covers the tree, what folds and
+/// showdowns pay, all-ins, side pots, ties, and card removal between the
 /// hands, the river and the board.
-fn check_best_responses(name: &str, s: &State, g: &Subgame, ranges: &[Vec<f32>; 2], step: usize, mut best: impl FnMut(usize) -> Vec<f32>) {
-    let strength = strengths(s);
-    let ours: Vec<usize> = (0..H).filter(|&h| ranges[0][h] > 0.0 && ranges[1][h] > 0.0).step_by(step).collect();
-    assert!(ours.len() >= 8);
-    for p in 0..2 {
-        let br = best(p);
-        let ro: Vec<f64> = ranges[1 - p].iter().map(|&x| x as f64).collect();
-        let want: Vec<f64> = std::thread::scope(|t| {
-            let walks: Vec<_> = ours.iter().map(|&h| t.spawn({ let (ro, strength) = (&ro, &strength); move || brute_br(g, s, 0, p, holes()[h], ro, strength) })).collect();
-            walks.into_iter().map(|w| w.join().unwrap()).collect()
-        });
+fn check_best_responses(name: &str, s: &State, g: &Subgame, strategies: &[Vec<f32>], ranges: &[Vec<f32>], step: usize, mut best: impl FnMut(usize) -> Vec<f32>) {
+    for p in 0..ranges.len() {
+        let hands: Vec<usize> = (0..H).filter(|&h| ranges[p][h] > 0.0).step_by(step).collect();
+        let want = plain_values(s, g, strategies, ranges, p, &hands, true, s.street == Street::River);
+        let got = best(p);
         let scale = want.iter().fold(1.0f64, |m, x| m.max(x.abs()));
-        for (&h, &x) in ours.iter().zip(&want) {
-            let y = br[h] as f64;
+        for (&h, &x) in hands.iter().zip(&want) {
+            let y = got[h] as f64;
             assert!((x - y).abs() <= 1e-4 * scale, "{name} (dead {}) player {p} hand {h}: solver {y}, rules engine {x}", g.dead);
         }
     }
+}
+
+/// `ranges` without the board's cards, each weighing 1 in all, as the river
+/// solver has them.
+fn weighing_one(ranges: &[Vec<f32>], board: &[Card]) -> Vec<Vec<f32>> {
+    ranges
+        .iter()
+        .map(|r| {
+            let mut r = r.clone();
+            mask(&mut r, board);
+            let total: f32 = r.iter().sum();
+            r.iter().map(|x| x / total).collect()
+        })
+        .collect()
 }
 
 #[test]
 fn river_best_responses_match_the_rules_engine() {
     let spots = [at_street(Street::River, 3), blinds_only(Street::River, 5), at_street(Street::River, 9)];
     for (i, s) in spots.iter().enumerate() {
-        let g = subgame::build(s, &[], &LiveMenu::river()).unwrap();
-        let mut ranges = random_ranges(&mut SmallRng::seed_from_u64(i as u64 + 40));
-        ranges.iter_mut().for_each(|r| mask(r, &s.community));
-        let mut sv = Solver::new(&g, &s.community, ranges.clone(), vec![]);
-        check_best_responses(&format!("river {i}"), s, &g, &ranges, 37, |p| sv.best_response_values(p));
+        let g = || subgame::build(s, &[], &LiveMenu::river()).unwrap();
+        let ranges = weighing_one(&random_ranges(&mut SmallRng::seed_from_u64(i as u64 + 40)), &s.community);
+        let mut sv = RiverSolver::new(g(), s.community[..].try_into().unwrap(), &ranges, vec![]);
+        check_best_responses(&format!("river {i}"), s, &g(), &[], &ranges, 29, |p| sv.best_response_values(p));
+    }
+}
+
+/// With up to six players, side pots and someone all-in since before the
+/// river; against strategies that were trained a little; and what the players
+/// could still gain adds up.
+#[test]
+fn multiway_rivers_match_the_rules_engine() {
+    let even = |players, stack| multiway(Street::River, players as u64, [stack; SEATS], players);
+    let uneven = |seed, stacks, players| multiway(Street::River, seed, stacks, players);
+    // UTG raises to 6 and bets the rest of a short stack on the flop; BB, MP
+    // and CO call.
+    let script = [Do::To(6), Do::Passive, Do::Passive, Do::Fold, Do::Fold, Do::Passive, Do::Passive, Do::To(9), Do::Passive, Do::Passive, Do::Passive];
+    let all_in = scripted(Street::River, 21, [200, 200, 60, 15, 90, 40], &script).unwrap();
+    assert_eq!((in_hand(&all_in).len(), all_in.players[3].status), (4, Status::AllIn));
+    let spots = [
+        (even(3, 200), 0),
+        (even(3, 200), 11),
+        (uneven(11, [200, 200, 90, 17, 45, 200], 3), 0),
+        (uneven(12, [200, 200, 30, 90, 14, 200], 3), 5),
+        (even(4, 60), 0),
+        (uneven(13, [200, 200, 35, 60, 13, 24], 4), 0),
+        (all_in, 0),
+        (uneven(14, [30, 200, 14, 21, 17, 10], 5), 0),
+        (uneven(15, [12, 9, 16, 11, 14, 13], 6), 0),
+    ];
+    let mut rng = SmallRng::seed_from_u64(31);
+    for (i, (s, off_menu)) in spots.iter().enumerate() {
+        let forced = if *off_menu > 0 { bet(s, *off_menu) } else { vec![] };
+        let g = || subgame::build(s, &forced, &LiveMenu::river()).unwrap();
+        let players = in_hand(s).len();
+        // Few hands, many of them equally strong or with a card in common.
+        let hands = [12, 12, 12, 9, 6, 5][players - 1];
+        let ranges = weighing_one(&few_hands(&mut rng, players, hands, &["AK", "KQ", "QQ", "88", "54"], &s.community), &s.community);
+        let mut sv = RiverSolver::new(g(), s.community[..].try_into().unwrap(), &ranges, vec![]);
+        sv.run(10);
+        let g = g();
+        let strategies: Vec<Vec<f32>> = (0..g.nodes.len() as u32).map(|i| if matches!(g.nodes[i as usize].kind, Kind::Decision(_)) { sv.strategy(i) } else { vec![] }).collect();
+        eprintln!("river {i}: {players} players, {} decisions, {} nodes", g.decisions(), g.nodes.len());
+        check_best_responses(&format!("river {i} of {players}"), s, &g, &strategies, &ranges, 1, |p| sv.best_response_values(p));
+        // On average over the players and the deals.
+        let gains = (0..players).map(|p| {
+            let of = range(&ranges[p]);
+            let hands: Vec<usize> = of.iter().map(|x| x.0).collect();
+            let values = |best| plain_values(s, &g, &strategies, &ranges, p, &hands, best, true);
+            let met = |h: usize| (0..players).filter(|&q| q != p).map(|q| range(&ranges[q]).iter().filter(|x| disjoint(holes()[x.0], holes()[h])).map(|x| x.1).sum::<f64>()).product::<f64>();
+            let gained: f64 = values(true).iter().zip(values(false)).zip(&of).map(|((b, m), x)| (b - m) * x.1).sum();
+            gained / of.iter().map(|x| x.1 * met(x.0)).sum::<f64>()
+        });
+        let (want, got) = (gains.sum::<f64>() / players as f64, sv.exploitability().unwrap());
+        assert!(want > 0.0 && (got - want).abs() < 1e-4 * g.pot as f64, "river {i}: a gain of {got}, by the rules engine {want}");
     }
 }
 
@@ -549,16 +756,15 @@ fn river_best_responses_match_the_rules_engine() {
 /// more than the other has), and after an off-menu bet.
 #[test]
 fn turn_best_responses_match_the_rules_engine() {
-    let odd = |s: &State| vec![HistAction { seat: s.to_act as usize, kind: ActionType::Bet, to: 11 }];
     let short = with_stacks(Street::Turn, 7, [400, 400, 400, 60, 130, 400]);
     let shorter = with_stacks(Street::Turn, 9, [400, 400, 400, 130, 45, 400]);
-    let spots = [(at_street(Street::Turn, 3), vec![]), (blinds_only(Street::Turn, 5), vec![]), (short, vec![]), (shorter.clone(), vec![]), (shorter.clone(), odd(&shorter))];
+    let spots = [(at_street(Street::Turn, 3), vec![]), (blinds_only(Street::Turn, 5), vec![]), (short, vec![]), (shorter.clone(), vec![]), (shorter.clone(), bet(&shorter, 11))];
     for (i, (s, forced)) in spots.iter().enumerate() {
         let build = || subgame::build(s, forced, &LiveMenu::turn()).unwrap();
         let mut ranges = ranges_without(&mut SmallRng::seed_from_u64(i as u64 + 40), 0.6);
         ranges.iter_mut().for_each(|r| mask(r, &s.community));
         let mut sv = TurnSolver::new(build(), &s.community[..].try_into().unwrap(), &ranges, vec![], true);
-        check_best_responses(&format!("turn {i}"), s, &build(), &ranges, 17, |p| sv.best_response_values(p));
+        check_best_responses(&format!("turn {i}"), s, &build(), &[], &ranges, 29, |p| sv.best_response_values(p));
     }
 }
 
@@ -576,7 +782,7 @@ fn turn_solves_converge() {
         let mut sv = turn_solver(s, &[], &ranges, vec![], true);
         let mut pct = |iterations| {
             sv.run(iterations);
-            sv.exploitability() / sv.g.pot as f64 * 100.0
+            gain(&mut sv)
         };
         let (early, late) = (pct(20), pct(130));
         eprintln!("turn {i}: {early:.2}% of the pot after 20 iterations, {late:.2}% after 150");
@@ -620,46 +826,77 @@ fn frozen_turn_decisions_stay_as_they_were_played() {
     for h in (0..H).filter(|&h| ranges[first][h] > 0.0 && !holes()[h].iter().any(|c| s.community.contains(c))) {
         assert!((0..n).all(|a| kept[a * H + h] == fixed[a * H + h]), "hand {h}");
     }
-    let pct = sv.exploitability() / sv.g.pot as f64 * 100.0;
+    let pct = gain(&mut sv);
     assert!(pct.abs() < 1.5, "{pct}% of the pot");
+}
+
+/// The same on the river, with two and with four players.
+#[test]
+fn frozen_river_decisions_stay_as_they_were_played() {
+    for (s, players) in [(at_street(Street::River, 8), 2), (multiway(Street::River, 8, [100; SEATS], 4), 4)] {
+        let ranges: [Vec<f32>; SEATS] = ranges_without(&mut SmallRng::seed_from_u64(5), 0.9);
+        let g = || subgame::build(&s, &[], &LiveMenu::river()).unwrap();
+        // The first player always bets half the pot.
+        let n = g().nodes[0].n as usize;
+        let half = g().records(&g().nodes[0]).iter().position(|r| r.1 == (s.pot as f64 / 2.0).round() as i32).unwrap();
+        let mut fixed = vec![0f32; n * H];
+        fixed[half * H..][..H].fill(1.0);
+        let mut sv = RiverSolver::new(g(), s.community[..].try_into().unwrap(), &ranges[..players], vec![(0, fixed.clone())]);
+        sv.run(400);
+        let kept = sv.strategy(0);
+        for h in (0..H).filter(|&h| ranges[0][h] > 0.0 && disjoint(holes()[h], [s.community[0], s.community[1]]) && !holes()[h].iter().any(|c| s.community.contains(c))) {
+            assert!((0..n).all(|a| kept[a * H + h] == fixed[a * H + h]), "hand {h}");
+        }
+        let pct = gain(&mut sv);
+        assert!((0.0..1.0).contains(&pct), "{players} players: {pct}% of the pot");
+    }
 }
 
 /// Trees of all kinds of stacks and betting: every one can be solved, and
 /// its strategies are strategies.
+fn check_random_solve(seed: u64, sv: &mut impl Solver) {
+    sv.run(3);
+    let x = sv.exploitability().unwrap();
+    assert!(x.is_finite() && x > -1e-3, "hand {seed}: exploitability {x}");
+    let n = sv.tree().nodes[0].n as usize;
+    let st = sv.strategy(0);
+    for h in 0..H {
+        let total: f32 = (0..n).map(|a| st[a * H + h]).sum();
+        assert!((total - 1.0).abs() < 1e-4, "hand {seed}: strategy adds up to {total}");
+    }
+}
+
 #[test]
 fn turn_solves_of_random_hands_hold_up() {
     let mut rng = SmallRng::seed_from_u64(21);
     let mut solved = 0;
     for seed in 0..4000 {
-        let stacks: [i32; SEATS] = std::array::from_fn(|_| if rng.gen_bool(0.3) { rng.gen_range(2..40) } else { rng.gen_range(40..800) });
-        let script: Vec<Do> = (0..14).map(|_| match rng.gen_range(0..10) { 0..=3 => Do::Fold, 4..=7 => Do::Passive, _ => Do::To(rng.gen_range(2..60)) }).collect();
-        let Some(s) = scripted(Street::Turn, seed, stacks, &script).filter(|s| subgame::two_left(s).is_some()) else { continue };
-        let first = s.to_act as usize;
-        let l = s.legal().unwrap();
+        let Some(s) = random_hand(Street::Turn, seed, &mut rng, 0.4).filter(|s| in_hand(s).len() == 2) else { continue };
         // Half of them after a bet of any size.
-        let forced: Vec<HistAction> = if l.can_raise && rng.gen_bool(0.5) {
-            let mut t = s.clone();
-            t.apply(Action::to(ActionType::Bet, rng.gen_range(l.min_raise_to..=l.max_raise_to)));
-            let a = t.actions.last().unwrap();
-            vec![HistAction { seat: first, kind: a.kind, to: a.to }]
-        } else {
-            vec![]
-        };
-        let ranges = ranges_without(&mut rng, 0.97);
-        let mut sv = turn_solver(&s, &forced, &ranges, vec![], true);
-        sv.run(3);
-        let x = sv.exploitability();
-        assert!(x.is_finite() && x > -1e-3, "hand {seed}: exploitability {x}");
-        let n = sv.g.nodes[0].n as usize;
-        let st = sv.strategy(0);
-        for h in 0..H {
-            let total: f32 = (0..n).map(|a| st[a * H + h]).sum();
-            assert!((total - 1.0).abs() < 1e-4, "hand {seed}: strategy adds up to {total}");
-        }
+        let forced = if s.legal().unwrap().can_raise && rng.gen_bool(0.5) { random_bet(&s, &mut rng) } else { vec![] };
+        check_random_solve(seed, &mut turn_solver(&s, &forced, &ranges_without(&mut rng, 0.97), vec![], true));
         solved += 1;
     }
     eprintln!("{solved} random turns solved");
     assert!(solved > 100);
+}
+
+#[test]
+fn river_solves_of_random_hands_hold_up() {
+    let mut rng = SmallRng::seed_from_u64(22);
+    let mut solved = [0; SEATS + 1];
+    for seed in 0..1500 {
+        let folds = [0.05, 0.4][seed as usize % 2];
+        let Some(s) = random_hand(Street::River, seed, &mut rng, folds) else { continue };
+        let players = in_hand(&s).len();
+        let forced = if s.legal().unwrap().can_raise && rng.gen_bool(0.5) { random_bet(&s, &mut rng) } else { vec![] };
+        let g = subgame::build(&s, &forced, &LiveMenu::river()).unwrap();
+        let ranges: [Vec<f32>; SEATS] = ranges_without(&mut rng, 0.98);
+        check_random_solve(seed, &mut RiverSolver::new(g, s.community[..].try_into().unwrap(), &ranges[..players], vec![]));
+        solved[players] += 1;
+    }
+    eprintln!("random rivers solved, by players: {solved:?}");
+    assert!(solved[2..].iter().all(|&n| n >= 10), "{solved:?}");
 }
 
 /// The bot's view of `s` (at the bot's turn): stacks before the blinds,
@@ -684,13 +921,23 @@ fn request_for(s: &State, bot: usize, human: usize, seed: u64) -> Request {
     request_without(s, bot, human, seed, 0.4)
 }
 
-/// A request whose ranges have this share of the hands at no weight.
+/// A request whose ranges have this share of the hands at no weight, but
+/// everyone's own. They don't depend on the bot.
 fn request_without(s: &State, bot: usize, human: usize, seed: u64, share: f64) -> Request {
-    let mut rng = SmallRng::seed_from_u64(seed);
-    let [mut range_bot, range_human] = ranges_without(&mut rng, share);
-    let h = [s.players[bot].hole[0], s.players[bot].hole[1]];
-    range_bot[hand(h)] = 0.7;
-    Request { view: view_of(s, bot, human), seed, iterations: 200, range_bot, range_human }
+    let view = view_of(s, bot, human);
+    let seats = eligible(&view, &replay(&view).unwrap()).unwrap();
+    let ranges: [Vec<f32>; SEATS] = ranges_without(&mut SmallRng::seed_from_u64(seed), share);
+    let mut ranges = ranges[..seats.len()].to_vec();
+    for (range, &seat) in ranges.iter_mut().zip(&seats) {
+        range[hand([s.players[seat].hole[0], s.players[seat].hole[1]])] = 0.7;
+    }
+    Request { view, seed, iterations: 200, ranges }
+}
+
+fn solve(live: &mut Live, r: &Request) -> Result<Answer, String> {
+    live.start(r)?;
+    assert_eq!(live.run(r.iterations), 0);
+    live.finish()
 }
 
 /// A river line through the decision API: the bot (UTG) checks, the human
@@ -703,30 +950,77 @@ fn river_decisions_freeze_earlier_play_and_recompute_exactly() {
     let (bot, human) = (3, 4);
     assert_eq!(s.to_act as usize, bot);
     let mut live = Live::default();
-    let t0 = std::time::Instant::now();
-    let first = live.river(&request_for(&s, bot, human, 77)).unwrap();
-    eprintln!("first river decision: {} ms native, {} nodes", t0.elapsed().as_millis(), first.decision_nodes);
-    assert_eq!(first.solves, 1);
+    let first = solve(&mut live, &request_for(&s, bot, human, 77)).unwrap();
+    assert_eq!((first.solves, first.iterations), (1, 200));
     assert!((first.probs.iter().sum::<f64>() - 1.0).abs() < 1e-4);
     assert_eq!(first.options[0].kind, ActionType::Check, "nothing to fold to");
-    // Not eligible for the human's own decisions, or with three players.
-    assert!(eligible(&view_of(&s, bot, bot), &replay(&view_of(&s, bot, bot)).unwrap()).is_none());
 
     s.apply(Action::new(ActionType::Check));
     let odd = s.pot / 3 + 1;
     s.apply(Action::to(ActionType::Bet, odd));
     assert_eq!(s.to_act as usize, bot);
     let r = request_for(&s, bot, human, 77);
-    let warm = live.river(&r).unwrap();
+    let warm = solve(&mut live, &r).unwrap();
     assert_eq!(warm.solves, 1, "the first solve was still there");
-    let cold = Live::default().river(&r).unwrap();
+    let cold = solve(&mut Live::default(), &r).unwrap();
     assert_eq!(cold.solves, 2, "the first solve recomputed for the frozen check");
     assert_eq!(warm.probs, cold.probs);
     assert_eq!(warm.options, cold.options);
     assert_eq!(warm.options[0].kind, ActionType::Fold);
     // Other ranges are another solve.
-    let other = live.river(&request_for(&s, bot, human, 78)).unwrap();
+    let other = solve(&mut live, &request_for(&s, bot, human, 78)).unwrap();
     assert_eq!(other.solves, 2);
+}
+
+/// Three on the river: BB and UTG are bots, MP is the human. One solve serves
+/// both bots, until the human bets a size it doesn't have.
+#[test]
+fn bots_in_the_same_pot_share_their_solves() {
+    let (bb, utg, human) = (2, 3, 4);
+    let start = multiway(Street::River, 3, [200; SEATS], 3);
+    assert_eq!((in_hand(&start), start.to_act as usize), (vec![bb, utg, human], bb));
+    let request = |s: &State| request_without(s, s.to_act as usize, human, 5, 0.9);
+    let played = |sv: &RiverSolver, node: u32, seat: usize| -> Vec<f64> {
+        let h = hand([start.players[seat].hole[0], start.players[seat].hole[1]]);
+        (0..sv.g.nodes[node as usize].n as usize).map(|a| sv.strategy(node)[a * H + h] as f64).collect()
+    };
+    let line = |s: &State| -> Vec<HistAction> { s.actions.iter().filter(|a| a.street == Street::River).map(|a| HistAction { seat: a.seat, kind: a.kind, to: a.to }).collect() };
+    let solver = |s: &State, frozen| {
+        let mut sv = RiverSolver::new(subgame::build(&start, &line(s), &LiveMenu::river()).unwrap(), s.community[..].try_into().unwrap(), &request(&start).ranges, frozen);
+        sv.run(200);
+        sv
+    };
+    let one = solver(&start, vec![]);
+
+    let mut live = Live::default();
+    let mut s = start.clone();
+    let first = solve(&mut live, &request(&s)).unwrap();
+    assert_eq!((first.solves, &first.probs), (1, &played(&one, 0, bb)));
+    s.apply(Action::new(ActionType::Check));
+    let second = solve(&mut live, &request(&s)).unwrap();
+    assert_eq!((second.solves, second.iterations), (0, 200), "UTG plays by BB's solve");
+    let at = |s: &State| one.g.follow(&line(s)).unwrap();
+    assert_eq!(second.probs, played(&one, at(&s), utg));
+    s.apply(Action::new(ActionType::Check));
+
+    // The human bets half the pot, a size that is in the tree.
+    let mut on_menu = s.clone();
+    on_menu.apply(Action::to(ActionType::Bet, (s.pot as f64 / 2.0).round() as i32));
+    let third = solve(&mut live, &request(&on_menu)).unwrap();
+    assert_eq!((third.solves, &third.probs), (0, &played(&one, at(&on_menu), bb)));
+
+    // Another size takes another solve, with both checks as they were played.
+    s.apply(Action::to(ActionType::Bet, s.pot / 2 + 4));
+    assert!(one.g.follow(&line(&s)).is_none());
+    let two = solver(&s, vec![(0, one.strategy(0)), (one.g.children(&one.g.nodes[0])[0], one.strategy(one.g.children(&one.g.nodes[0])[0]))]);
+    let third = solve(&mut live, &request(&s)).unwrap();
+    assert_eq!((third.solves, &third.probs), (1, &played(&two, two.g.current(), bb)));
+    s.apply(Action::new(ActionType::Fold));
+    let fourth = solve(&mut live, &request(&s)).unwrap();
+    assert_eq!((fourth.solves, &fourth.probs), (0, &played(&two, two.g.follow(&line(&s)).unwrap(), utg)));
+    // Starting afresh, both are made again.
+    let cold = solve(&mut Live::default(), &request(&s)).unwrap();
+    assert_eq!((cold.solves, cold.probs), (2, fourth.probs));
 }
 
 /// A whole turn through the decision API, run in parts: the bot (UTG)
@@ -740,10 +1034,10 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     let start = at_street(Street::Turn, 11);
     let mut s = start.clone();
     assert_eq!(s.to_act as usize, bot);
-    let request = |s: &State| request_without(s, bot, human, 77, 0.9);
+    let request = |s: &State| Request { iterations: 30, ..request_without(s, bot, human, 77, 0.9) };
     let solve = |live: &mut Live, r: &Request| {
         live.start(r)?;
-        assert_eq!((live.run(5), live.run(25)), (5, 30));
+        assert_eq!((live.run(5), live.run(20), live.run(100)), (25, 5, 0));
         live.finish()
     };
     let mut live = Live::default();
@@ -763,7 +1057,7 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     let call = second.options.iter().position(|a| a.kind == ActionType::Call).unwrap();
 
     // The same from the solver itself.
-    let mut root = [r.range_bot.clone(), r.range_human.clone()];
+    let mut root = [r.ranges[0].clone(), r.ranges[1].clone()];
     root.iter_mut().for_each(|x| mask(x, &start.community));
     let mut one = turn_solver(&start, &[], &root, vec![], false);
     one.run(30);
@@ -781,7 +1075,8 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     s.advance_street();
     assert_eq!((s.street, s.to_act as usize), (Street::River, bot));
     let v = view_of(&s, bot, human);
-    let [b, m] = live.so_far(&v, 77).unwrap();
+    let after = live.so_far(&v, 77).unwrap();
+    let (b, m) = (&after[0], &after[1]);
     let edge = two.g.path_edges[1] as usize;
     let (check, bet, called) = (two.strategy(path[0]), two.strategy(path[1]), two.strategy(path[2]));
     for h in 0..H {
@@ -795,7 +1090,7 @@ fn turn_decisions_freeze_earlier_play_and_give_the_river_its_ranges() {
     solve(&mut partly, &request(&start)).unwrap();
     assert!(partly.so_far(&v, 77).is_none());
     // And the river is solved from them.
-    let river = live.river(&Request { view: v, seed: 77, iterations: 50, range_bot: b, range_human: m }).unwrap();
+    let river = solve(&mut live, &Request { view: v, seed: 77, iterations: 30, ranges: after }).unwrap();
     assert!((river.probs.iter().sum::<f64>() - 1.0).abs() < 1e-4);
 }
 
@@ -817,10 +1112,10 @@ fn flop_decisions_freeze_earlier_play_and_give_the_turn_its_ranges() {
             s.apply(Action::new(ActionType::Check));
         }
         assert_eq!(s.to_act as usize, bot);
-        let request = |s: &State| request_without(s, bot, human, 77, 0.8);
+        let request = |s: &State| Request { iterations: FLOP_ITERATIONS, ..request_without(s, bot, human, 77, 0.8) };
         let solve = |live: &mut Live, r: &Request| {
             live.start(r)?;
-            assert_eq!((live.run(12), live.run(228)), (12, 240));
+            assert_eq!((live.run(12), live.run(300)), (FLOP_ITERATIONS - 12, 0));
             live.finish()
         };
         assert!(Live::default().start(&request(&s)).unwrap_err().contains("net"));
@@ -843,11 +1138,12 @@ fn flop_decisions_freeze_earlier_play_and_give_the_turn_its_ranges() {
             s.apply(Action::new(ActionType::Check));
         }
         let v = view_of(&s, bot, human);
-        let [b, m] = live.so_far(&v, 77).unwrap();
+        let after = live.so_far(&v, 77).unwrap();
+        let (b, m) = if bot < human { (&after[0], &after[1]) } else { (&after[1], &after[0]) };
         let want = 0.7 * first.probs[1] * second.probs[call];
         assert!((b[hand(r.view.hole)] as f64 - want).abs() < 1e-6, "{} {want}", b[hand(r.view.hole)]);
         let sum = |x: &[f32]| x.iter().sum::<f32>();
-        assert!(sum(&m) > 0.0 && sum(&m) < sum(&r.range_human));
+        assert!(sum(m) > 0.0 && sum(m) < sum(&r.ranges[usize::from(bot < human)]));
         assert!(live.so_far(&v, 78).is_none());
         assert!(with_net().so_far(&v, 77).is_none());
     }
@@ -864,44 +1160,66 @@ fn deep_flops_are_not_solved_live() {
     }
 }
 
-/// Live decisions are after the flop comes, with just the bot and the human
-/// since the street began.
+/// Live decisions are on the river, or before it with just the bot and the
+/// human since the street began.
 #[test]
 fn only_decisions_against_the_human_are_live() {
     let seats = |s: &State, human| eligible(&view_of(s, 3, human), &replay(&view_of(s, 3, human)).unwrap());
     for street in [Street::Flop, Street::Turn, Street::River] {
         let s = if street == Street::Flop { scripted(street, 2, [400; SEATS], &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Fold]).unwrap() } else { at_street(street, 2) };
-        assert_eq!(seats(&s, 4), Some([3, 4]));
+        assert_eq!(seats(&s, 4), Some(vec![3, 4]));
         assert_eq!(seats(&s, 3), None, "the human's own decision");
         assert_eq!(seats(&s, 0), None, "the human folded");
     }
-    let mut live = Live::default();
-    let (turn, river) = (at_street(Street::Turn, 2), at_street(Street::River, 2));
-    assert!(live.start(&request_for(&river, 3, 4, 1)).is_err());
-    assert!(live.river(&request_for(&turn, 3, 4, 1)).is_err());
+    // More players, UTG to act after BB's check.
+    for players in 3..=SEATS {
+        for street in [Street::Flop, Street::Turn, Street::River] {
+            let mut s = multiway(street, 1, [100; SEATS], players);
+            while s.to_act != 3 {
+                s.apply(Action::new(ActionType::Check));
+            }
+            assert_eq!(seats(&s, 4), (street == Street::River).then(|| in_hand(&s)), "{players} on the {street:?}");
+        }
+    }
+    // One range each, and the bot's turn.
+    let s = at_street(Street::River, 2);
+    let r = request_for(&s, 3, 4, 1);
+    let err = |r: Request| Live::default().start(&r).unwrap_err();
+    assert!(err(Request { ranges: r.ranges[..1].to_vec(), ..r }).contains("expected 2 ranges"));
+    assert!(Live::default().start(&Request { view: view_of(&s, 4, 3), ..request_for(&s, 3, 4, 1) }).is_err());
+
     // Three players saw the turn; one folds there.
-    let mut s = scripted(Street::Turn, 1, [400; SEATS], &[Do::To(6), Do::Passive, Do::Fold, Do::Fold, Do::Fold, Do::Passive]).unwrap();
+    let mut s = multiway(Street::Turn, 1, [400; SEATS], 3);
     s.apply(Action::new(ActionType::Check));
     s.apply(Action::to(ActionType::Bet, 10));
     s.apply(Action::new(ActionType::Call));
     s.apply(Action::new(ActionType::Fold));
     s.advance_street();
-    assert_eq!(subgame::two_left(&s), Some([3, 4]));
-    assert_eq!(seats(&s, 4), Some([3, 4]), "two are left from the river on");
-    assert!(live.so_far(&view_of(&s, 3, 4), 1).is_none());
+    assert_eq!(in_hand(&s), [3, 4]);
+    assert_eq!(seats(&s, 4), Some(vec![3, 4]), "two are left from the river on");
+    assert!(Live::default().so_far(&view_of(&s, 3, 4), 1).is_none());
+
+    // One of three folds on the river: they're still all in the solve.
+    let mut s = multiway(Street::River, 1, [400; SEATS], 3);
+    s.apply(Action::new(ActionType::Check));
+    s.apply(Action::new(ActionType::Check));
+    s.apply(Action::to(ActionType::Bet, 10));
+    s.apply(Action::new(ActionType::Fold));
+    assert_eq!((s.to_act, in_hand(&s)), (3, vec![3, 4]));
+    assert_eq!(seats(&s, 4), Some(vec![2, 3, 4]));
 }
 
 /// The C interface's JSON agrees with the Rust API.
 #[test]
 fn json_interface_round_trips() {
-    for street in [Street::Turn, Street::River] {
-        json_round_trip(&at_street(street, 12));
+    for s in [at_street(Street::Turn, 12), at_street(Street::River, 12), multiway(Street::River, 12, [100; SEATS], 4)] {
+        json_round_trip(&s);
     }
 }
 
 fn json_round_trip(s: &State) {
     use crate::cards::id;
-    let (bot, human) = (3, 4);
+    let (bot, human) = (s.to_act as usize, 4);
     let r = Request { iterations: 40, ..request_without(s, bot, human, 5, 0.9) };
     let v = &r.view;
     let kind = |k: ActionType| format!("{k:?}").to_lowercase();
@@ -917,17 +1235,9 @@ fn json_round_trip(s: &State) {
         "human": v.human,
     })
     .to_string();
-    let mut ranges = r.range_bot.clone();
-    ranges.extend_from_slice(&r.range_human);
+    let ranges = r.ranges.concat();
     let out: serde_json::Value = serde_json::from_str(&crate::solve_json(&mut Default::default(), &json, &ranges)).unwrap();
-    let mut live = Live::default();
-    let want = if s.street == Street::River {
-        live.river(&r).unwrap()
-    } else {
-        live.start(&r).unwrap();
-        live.run(r.iterations);
-        live.finish().unwrap()
-    };
+    let want = solve(&mut Live::default(), &r).unwrap();
     assert!(out.get("error").is_none(), "{out}");
     assert_eq!(out.get("exploitabilityPct").is_some(), s.street == Street::River);
     let opts = out["options"].as_array().unwrap();

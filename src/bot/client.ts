@@ -3,18 +3,13 @@
 // bot worker and gets its move back.
 //
 //   await bestMove(state)   // -> an Action for state.toAct (or a BotError)
-//   isLiveSolve(state)      // the move is solved live (the bar shows at once)
 //   warm(state)             // a street was dealt: fetch what the bots need
 //   newMatch()              // New Game: later hands get new ids
 //   shutdown()              // this tab stops playing: stop the worker
 import type { Action, EngineState } from '../engine/game';
 import { MANIFEST } from './data-version';
-import { liveSeats } from './live';
 import { DATA_URL } from './network';
 import type { ErrorKind, OfflineEvent, OfflineStatus, Reply, Request, WireView } from './protocol';
-import { replay } from './replay';
-import { parseCard } from './cards';
-import { fnv1a64 } from './rng';
 
 export class BotError extends Error {
   readonly kind: ErrorKind;
@@ -98,19 +93,6 @@ function wireView(s: EngineState): WireView {
   };
 }
 
-/** The bot to act's decision is solved live (just it and the human,
- *  after the flop). */
-export function isLiveSolve(s: EngineState): boolean {
-  if (s.phase !== 'betting' || s.street === 'preflop') return false;
-  const w = wireView(s);
-  const v = { ...w, hole: [parseCard(w.hole[0]), parseCard(w.hole[1])] as [number, number], board: w.board.map(parseCard), seed: fnv1a64(w.handId) };
-  try {
-    return liveSeats(v, replay(v)) !== null;
-  } catch {
-    return false;
-  }
-}
-
 // --- moves ---------------------------------------------------------------------
 
 export async function bestMove(s: EngineState): Promise<Action> {
@@ -122,8 +104,7 @@ export async function bestMove(s: EngineState): Promise<Action> {
 
 /** A street was dealt (or a hand began): fetch what the bots will need. */
 export function warm(s: EngineState): void {
-  const human = humanSeat(s);
-  const solver = s.street !== 'preflop' && human !== null && s.players[human].status === 'active';
+  const solver = s.street !== 'preflop';
   call({ kind: 'warm', board: s.community.map((c) => c.id), solver }).catch(() => {});
 }
 

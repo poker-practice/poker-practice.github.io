@@ -7,9 +7,9 @@ are bots. Play it at **https://poker-practice.github.io/**.
 The table UI and rules engine come from the `6-max-poker-ai-engine` project,
 and so do the bots: they play that project's trained **6-max CFR strategy**
 (release `strategy-v1`, card groups `g200`), entirely in the browser. On the
-river, when the pot is just one bot and you, the bot solves its decision on
-the spot (a WebAssembly solver), and on the turn too if you like. See
-[How the bots work](#how-the-bots-work).
+river, with up to four players in the pot, the bots solve their decisions on
+the spot (a WebAssembly solver), and on the turn too when it's just one bot and
+you. See [How the bots work](#how-the-bots-work).
 
 - **Bet sizing** with chips: a row of $1/$5/$25/$100 chips that add to the bet
   over a row that take chips off. The bet starts at the minimum raise; the
@@ -28,9 +28,10 @@ the spot (a WebAssembly solver), and on the turn too if you like. See
   players still in take back that street's bets and split the rest of the pot by
   their equity, and you can deal the next hand. When the split takes a moment to
   work out (before the flop), the table says so. See [Rules](#rules--setup).
-- **Live solving**: when it's just you and one bot by the flop, the bot works
-  out its decisions from there on the spot. A turn decision takes a few
-  seconds.
+- **Live solving**: on the river, with up to four players in the pot, the bots
+  work out their decisions on the spot; on the flop and turn too, when it's just
+  you and one bot. A turn decision takes a few seconds, and so can a river with
+  four players.
 - **Auto-rebuy** (in Settings, off unless you turn it on): anyone who busts,
   you included, rebuys for a full $200 before the next hand, and the first
   player to reach $1,200 wins. Off, the match is a freezeout. See
@@ -116,18 +117,24 @@ thread:
 2. **Look up** the bot's hand group on this board and the strategy's
    probabilities for its options, and pick one. Spots off the tree fall back
    to the engine's equity rule.
-3. **River solve**: when the bot and you are the only two players since the
-   river began, the bot's ranges and yours (as the strategy would have played
-   the hand) go to a 400-iteration DCFR solve of the river
-   (`solver/`, Rust compiled to WebAssembly, about 1.2 s on an iPhone 11).
-4. **Turn solve**: the same from the turn on, 150 iterations over the rest of
-   the hand with every river card. The bot can bet 33%, 75% or 150% of the pot
-   or go all-in, the sizes its strategy has on the turn; what you bet is solved
-   as you bet it, whatever the size. On a laptop a decision takes about 3 s
-   with a full table and 8 s with two players left, who play far more hands.
-   The river is then solved from the ranges the turn's solve leads to.
-
-5. **Flop solve**: the same on the flop, 240 iterations over the flop's betting
+3. **River solve**: when up to four players saw the river, you among them,
+   everyone's range (as the strategy would have played the hand) goes to a DCFR
+   solve of the river (`solver/`, Rust compiled to WebAssembly). On a laptop it
+   takes about 0.05 s with two players (400 iterations), 0.3 s with three and 2 to
+   5 s with four (200 iterations). With three or more, the bots in the pot share
+   one solve, in which the players can bet half the pot, raise by the pot, or go
+   all-in for up to ten times the pot; if you bet something else, that is added
+   and solved anew. The solver takes up to six players, but five take it most of a
+   minute, so with more than four the bots play the river from the strategy.
+4. **Turn solve**, when the bot and you are the only two players since the turn
+   began: the same from the turn on, 150 iterations over the rest of the hand
+   with every river card. The bot can bet 33%, 75% or 150% of the pot or go
+   all-in, the sizes its strategy has on the turn; what you bet is solved as you
+   bet it, whatever the size. On a laptop a decision takes about 3 s with a full
+   table and 8 s with two players left, who play far more hands. The river is
+   then solved from the ranges the turn's solve leads to.
+5. **Flop solve**, when the bot and you are the only two players since the flop:
+   the same on the flop, 240 iterations over the flop's betting
    (33%, 75% or 150% of the pot, raises of a pot, all-in). Instead of playing
    out the turn and river, the solver asks a small neural net
    (`solver/nets/flop.bin`, 4.7 MB) what every hand is worth when the turn card
@@ -140,10 +147,12 @@ Cloudflare R2 bucket, and served by a small Cloudflare Worker (`worker/`). A
 decision fetches just the few pieces it needs (and the browser keeps them).
 
 The TypeScript engine is checked against the box's engine (`sixmax serve`)
-on a corpus of 5,300 spots (`tools/parity/`): table decisions match exactly,
-river solves within 1e-4. Flop and turn solves are checked by the solver's own tests:
-what each line is worth against the rules engine, and how little a perfect
-opponent could win from the result.
+on a corpus of 5,300 spots (`tools/parity/`): table decisions match exactly.
+River solves (a faster solver than the box's) have the same bets and ranges,
+play all but 0.4% of the moves the same way, and are as close to the best play.
+The solver's own tests check what each line is worth against the rules engine,
+with up to six players on the river, and how little a perfect opponent could win
+from a turn or river solve.
 
 ### Offline mode
 
@@ -327,7 +336,6 @@ app; tests use a fake):
 ```ts
 await bestMove(state)   // state: EngineState (see engine/game.ts)
                         // -> an Action { type, amount? } for state.toAct
-isLiveSolve(state)      // the thinking bar shows at once
 warm(state)             // a street was dealt: prefetch
 ```
 
